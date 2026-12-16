@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="FileSail/app/assets/logo.jpeg" alt="FileSail logo" width="220">
+</p>
+
 # FileSail
 
 ### A Lightweight Interactive Terminal File Manager for Windows
@@ -167,8 +171,13 @@ filesail/  (repository root)
 │
 ├── FileSail/
 │   ├── app/
+│   │   ├── assets/
+│   │   │   ├── logo.jpeg
+│   │   │   ├── logo.ico
+│   │   │   └── logo-mark.png
 │   │   └── filesail.bat
 │   ├── installerBuilder/
+│   │   ├── build_assets.ps1
 │   │   ├── build_installer.ps1
 │   │   ├── Installer.cs
 │   │   └── InstallerCLI.cs

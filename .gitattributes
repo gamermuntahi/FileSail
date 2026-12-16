@@ -10,5 +10,9 @@
 *.cs  text eol=crlf
 *.md  text eol=crlf
 
-# Installers are distribution binaries.
-*.exe binary
+# Installers and image assets are binaries.
+*.exe  binary
+*.ico  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary

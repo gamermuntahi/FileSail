@@ -144,6 +144,7 @@ internal class InstallerForm : Form
     public InstallerForm()
     {
         InitializeComponent();
+        try { this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         this.Load += new EventHandler(InstallerForm_Load);
     }
 
@@ -172,6 +173,14 @@ internal class InstallerForm : Form
         sub.Location = new Point(20, 46);
         sub.Size = new Size(500, 20);
         this.Controls.Add(sub);
+
+        PictureBox picLogo = new PictureBox();
+        picLogo.Location = new Point(456, 10);
+        picLogo.Size = new Size(64, 64);
+        picLogo.SizeMode = PictureBoxSizeMode.Zoom;
+        picLogo.BackColor = Color.Transparent;
+        picLogo.Image = LoadEmbeddedImage("FileSailLogo.png");
+        this.Controls.Add(picLogo);
 
         GroupBox gb = new GroupBox();
         gb.Text = "Installation options";
@@ -286,6 +295,20 @@ internal class InstallerForm : Form
         lblStatus.Text = "Ready.";
         lblStatus.Font = new Font("Segoe UI", 9F);
         statusPanel.Controls.Add(lblStatus);
+    }
+
+    private static Image LoadEmbeddedImage(string resourceName)
+    {
+        try
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+            {
+                if (stream == null) return null;
+                using (Image image = Image.FromStream(stream))
+                    return new Bitmap(image);
+            }
+        }
+        catch { return null; }
     }
 
     private void InstallerForm_Load(object sender, EventArgs e)
@@ -460,6 +483,8 @@ internal static class Engine
     private const string Product = "FileSail";
     private const string ShortName = "FileSail";
     private const string BatName = "filesail.bat";
+    private const string IconName = "logo.ico";
+    private const string IconResource = "FileSail.ico";
     private const string RegPath = @"Software\FileSail";
 
     public static bool IsAdmin()
@@ -496,6 +521,23 @@ internal static class Engine
         }
         Log(log, "Batch file written: " + batPath);
 
+        string iconPath = null;
+        using (Stream iconResource = Assembly.GetExecutingAssembly().GetManifestResourceStream(IconResource))
+        {
+            if (iconResource != null)
+            {
+                string assetsDir = Path.Combine(dir, "assets");
+                Directory.CreateDirectory(assetsDir);
+                iconPath = Path.Combine(assetsDir, IconName);
+                using (FileStream output = new FileStream(iconPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    iconResource.CopyTo(output);
+                }
+                Log(log, "Application icon written: " + iconPath);
+            }
+            else Log(log, "Warning: embedded icon not found; the shortcut will use the default icon.");
+        }
+
         if (addPath)
         {
             Log(log, "Adding to PATH (" + scope + ")...");
@@ -509,7 +551,7 @@ internal static class Engine
             try
             {
                 linkPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Product + ".lnk");
-                CreateShortcut(batPath, dir, linkPath);
+                CreateShortcut(batPath, dir, linkPath, iconPath);
                 Log(log, "Desktop shortcut created.");
             }
             catch (Exception ex)
@@ -527,6 +569,8 @@ internal static class Engine
             key.SetValue("BatPath", batPath, RegistryValueKind.String);
             if (linkPath != null) key.SetValue("Shortcut", linkPath, RegistryValueKind.String);
             else key.DeleteValue("Shortcut", false);
+            if (iconPath != null) key.SetValue("IconPath", iconPath, RegistryValueKind.String);
+            else key.DeleteValue("IconPath", false);
         }
 
         Log(log, "Installation complete.");
@@ -621,7 +665,7 @@ internal static class Engine
         }
     }
 
-    private static void CreateShortcut(string batPath, string workDir, string linkPath)
+    private static void CreateShortcut(string batPath, string workDir, string linkPath, string iconPath)
     {
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
         if (shellType == null) throw new InvalidOperationException("WScript.Shell is unavailable.");
@@ -634,6 +678,8 @@ internal static class Engine
         shortcutType.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut, new object[] { "/k \"\"" + batPath + "\"\"" });
         shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workDir });
         shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { Product + " - Terminal File Manager" });
+        if (!string.IsNullOrEmpty(iconPath))
+            shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconPath + ",0" });
         shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
     }
 }

@@ -10,6 +10,8 @@ internal static class Program
     private const string ShortName = "FileSail";
     private const string BatName = "filesail.bat";
     private const string CommandName = "filesail";
+    private const string IconName = "logo.ico";
+    private const string IconResource = "FileSail.ico";
     private const string RegPath = @"Software\FileSail";
 
     private static bool IsAdmin()
@@ -205,6 +207,22 @@ internal static class Program
             }
         }
 
+        string iconPath = null;
+        using (Stream iconResource = Assembly.GetExecutingAssembly().GetManifestResourceStream(IconResource))
+        {
+            if (iconResource != null)
+            {
+                string assetsDir = Path.Combine(dir, "assets");
+                Directory.CreateDirectory(assetsDir);
+                iconPath = Path.Combine(assetsDir, IconName);
+                using (FileStream output = new FileStream(iconPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    iconResource.CopyTo(output);
+                }
+            }
+            else if (!silent) Console.WriteLine("Warning: embedded icon not found; the shortcut will use the default icon.");
+        }
+
         if (addPath) AddToPath(dir, scope);
 
         string linkPath = null;
@@ -213,7 +231,7 @@ internal static class Program
             try
             {
                 linkPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Product + ".lnk");
-                CreateShortcut(batPath, dir, linkPath);
+                CreateShortcut(batPath, dir, linkPath, iconPath);
             }
             catch (Exception ex)
             {
@@ -229,6 +247,8 @@ internal static class Program
             key.SetValue("BatPath", batPath, RegistryValueKind.String);
             if (linkPath != null) key.SetValue("Shortcut", linkPath, RegistryValueKind.String);
             else key.DeleteValue("Shortcut", false);
+            if (iconPath != null) key.SetValue("IconPath", iconPath, RegistryValueKind.String);
+            else key.DeleteValue("IconPath", false);
         }
 
         if (!silent)
@@ -338,7 +358,7 @@ internal static class Program
         }
     }
 
-    private static void CreateShortcut(string batPath, string workDir, string linkPath)
+    private static void CreateShortcut(string batPath, string workDir, string linkPath, string iconPath)
     {
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
         if (shellType == null) throw new InvalidOperationException("WScript.Shell is unavailable.");
@@ -351,6 +371,8 @@ internal static class Program
         shortcutType.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut, new object[] { "/k \"\"" + batPath + "\"\"" });
         shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workDir });
         shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { Product + " - Terminal File Manager" });
+        if (!string.IsNullOrEmpty(iconPath))
+            shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconPath + ",0" });
         shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
     }
 }

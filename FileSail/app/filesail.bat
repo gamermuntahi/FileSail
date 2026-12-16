@@ -2,6 +2,7 @@
 setlocal DisableDelayedExpansion
 :: filesail.bat - Interactive Terminal File Manager
 :: Launch this script's embedded PowerShell TUI engine.
+set "FS_HOME=%~dp0"
 set "FS_PS1=%TEMP%\filesail_%RANDOM%%RANDOM%.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText('%~f0',[Text.Encoding]::UTF8);$m=[string][char]13+[char]10+'#POWERSHELL';$i=$c.LastIndexOf($m);if($i -lt 0){$i=$c.LastIndexOf([char]10+'#POWERSHELL')};if($i -lt 0){Write-Error 'Embedded script not found.';exit 1};$i++;[IO.File]::WriteAllText('%FS_PS1%',$c.Substring($i),[Text.Encoding]::UTF8)"
 if errorlevel 1 (endlocal & exit /b 1)
@@ -89,6 +90,11 @@ namespace FS {
         public const uint FRFS_LEFT_1ST_BUTTON_PRESSED = 0x0001;
         public const uint MOUSE_MOVED = 0x0001;
         public const uint MOUSE_WHEELED = 0x0004;
+        public const uint WM_SETICON = 0x0080;
+        public const uint IMAGE_ICON = 0x0001;
+        public const uint LR_LOADFROMFILE = 0x0010;
+        public const int ICON_SMALL = 0;
+        public const int ICON_BIG = 1;
 
         [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr GetStdHandle(int nStdHandle);
         [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
@@ -100,6 +106,10 @@ namespace FS {
         [DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetConsoleCursorPosition(IntPtr hConsoleOutput, COORD dwCursorPosition);
         [DllImport("kernel32.dll", SetLastError=true)] public static extern bool FillConsoleOutputCharacter(IntPtr hConsoleOutput, char cCharacter, uint nLength, COORD dwWriteCoord, out uint lpNumberOfCharsWritten);
         [DllImport("kernel32.dll", SetLastError=true)] public static extern bool FillConsoleOutputAttribute(IntPtr hConsoleOutput, short wAttribute, uint nLength, COORD dwWriteCoord, out uint lpNumberOfAttrsWritten);
+        [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+        [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+        [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", SetLastError=true)] public static extern bool DestroyIcon(IntPtr hIcon);
 
         public static short MakeAttr(int fg, int bg, bool bright) {
             int f = fg & 0x7;
@@ -112,6 +122,27 @@ namespace FS {
 }
 "@
 }
+
+# Apply the FileSail logo to this console window (title bar / taskbar icon).
+$script:appIcons = @()
+try {
+    if ($env:FS_HOME) {
+        $iconPath = Join-Path $env:FS_HOME 'assets\logo.ico'
+        if (Test-Path -LiteralPath $iconPath) {
+            $hWnd = [FS.ConsoleApi]::GetConsoleWindow()
+            if ($hWnd -ne [IntPtr]::Zero) {
+                foreach ($spec in @(@([FS.ConsoleApi]::ICON_SMALL, 16), @([FS.ConsoleApi]::ICON_BIG, 32))) {
+                    $hIcon = [FS.ConsoleApi]::LoadImage([IntPtr]::Zero, $iconPath, [FS.ConsoleApi]::IMAGE_ICON, $spec[1], $spec[1], [FS.ConsoleApi]::LR_LOADFROMFILE)
+                    if ($hIcon -ne [IntPtr]::Zero) {
+                        [void][FS.ConsoleApi]::SendMessage($hWnd, [FS.ConsoleApi]::WM_SETICON, [IntPtr]$spec[0], $hIcon)
+                        $script:appIcons += $hIcon
+                    }
+                }
+            }
+        }
+    }
+}
+catch {}
 
 $script:hIn  = [FS.ConsoleApi]::GetStdHandle([FS.ConsoleApi]::STD_INPUT_HANDLE)
 $script:hOut = [FS.ConsoleApi]::GetStdHandle([FS.ConsoleApi]::STD_OUTPUT_HANDLE)
@@ -691,6 +722,7 @@ try {
     }
 }
 finally {
+    foreach ($hIcon in $script:appIcons) { try { [void][FS.ConsoleApi]::DestroyIcon($hIcon) } catch {} }
     try { [Console]::CursorVisible = $true } catch {}
     try { [FS.ConsoleApi]::SetConsoleMode($script:hIn, $script:origInMode) } catch {}
     Clear-ScreenBuffer
