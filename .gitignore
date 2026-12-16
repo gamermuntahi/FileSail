@@ -1,0 +1,25 @@
+# Launcher temp scripts (should never land in the repo)
+filesail_*.ps1
+operationsmanager_*.ps1
+
+# .NET build intermediates
+bin/
+obj/
+*.pdb
+*.obj
+
+# Logs and local backups
+*.log
+*.bak
+*.tmp
+
+# IDE and editor state
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Windows Explorer files
+Thumbs.db
+Desktop.ini
+.DS_Store
