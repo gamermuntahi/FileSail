@@ -100,7 +100,7 @@ Copy/Move and Delete require a password before the operation continues. Deletion
 
 ### To run FileSail
 
-- **Windows 10 or Windows 11.** This documentation was verified on Windows 10 22H2 (64-bit). Windows 11 is expected to work but was not tested during this documentation review.
+- **Windows 10** (verified on Windows 10 22H2, 64-bit). Windows 11, older Windows versions, and 32-bit Windows were not tested during this documentation review.
 - **Windows PowerShell 5.1**, which is included with Windows 10 and Windows 11. The launcher calls `powershell.exe`; PowerShell 7 is not used.
 - **.NET Framework 4.0 or later**, which is included with supported Windows versions. The embedded C# is compiled at runtime with PowerShell's `Add-Type`.
 - A standard Windows console window that supports the Win32 Console API. Other terminal front ends were not tested.
@@ -128,7 +128,7 @@ You can run FileSail directly from the repository, use the graphical installer, 
    ```
 
 2. Locate `FileSail\app\filesail.bat`.
-3. Keep the `FileSail\app\assets` folder next to the batch file if you want the FileSail console icon. The application still runs without it.
+3. Keep the `assets` folder in the same `app` folder as `filesail.bat` if you want the FileSail console icon. The application still runs without it.
 4. Run the batch file from a Command Prompt:
 
    ```cmd
@@ -217,7 +217,7 @@ FileSailInstallerCLI.exe /help
 | `/silent` | Suppress normal console output. |
 | `/help` | Show help. `-h` and `/?` are also accepted. |
 
-The graphical `FileSailInstaller.exe` accepts the same command-line options. When arguments are supplied, it runs without showing the main installer window. Help and error messages may appear in message boxes unless `/silent` is used. Unknown arguments are rejected with an error; the console installer also prints its help text.
+The graphical `FileSailInstaller.exe` accepts the same command-line options. When arguments are supplied, it runs without showing the main installer window. Help is shown in a message box. Installation errors also appear in a message box unless `/silent` is used. Unknown arguments are rejected with an error; the console installer also prints its help text.
 
 For an all-users installation, run the command from an elevated Command Prompt or start the executable with **Run as administrator**.
 
@@ -232,7 +232,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\FileSail\installerBuilder\
 The build script:
 
 1. Regenerates `FileSail\app\assets\logo.ico` and `FileSail\app\assets\logo-mark.png` from `logo.jpeg`.
-2. Embeds `filesail.bat`, the icon, and the installer header image into the executables.
+2. Embeds `filesail.bat` and the icon into both executables, and the header image into the graphical installer.
 3. Builds `FileSail\FileSailInstaller.exe` and `FileSail\FileSailInstallerCLI.exe`.
 
 To regenerate only the logo assets without rebuilding the installers:
@@ -542,7 +542,7 @@ In that situation, FileSail can provide a keyboard- and mouse-driven file browse
 FileSail cannot help when:
 
 - Windows cannot start at all. FileSail runs inside Windows and cannot run before Windows is available.
-- Windows Recovery Environment (WinRE) or a WinPE environment does not provide Windows PowerShell 5.1 and the required .NET Framework. FileSail has not been tested in WinRE or WinPE and is not a bootable recovery tool.
+- You are in a Windows Recovery Environment (WinRE) or WinPE environment that does not provide Windows PowerShell 5.1 and the required .NET Framework. FileSail has not been tested in WinRE or WinPE and is not a bootable recovery tool.
 - The files were already deleted, formatted, or overwritten. FileSail is not a data recovery program.
 - The drive is encrypted and locked, or your account does not have permission to read the files.
 - The storage device is failing. Stop using it and consider professional data recovery instead of writing more data to it.
@@ -652,7 +652,7 @@ filesail/  (repository root)
 
 ### Platform and installer
 
-- This documentation was verified on Windows 10 22H2 (64-bit). Windows 11 was not tested here; older Windows versions and 32-bit Windows were not tested.
+- This documentation was verified on Windows 10 22H2 (64-bit). Windows 11, older Windows versions, and 32-bit Windows were not tested.
 - The launcher uses Windows PowerShell 5.1. PowerShell 7 is not used even if it is installed.
 - FileSail has not been tested in Windows Recovery Environment or WinPE.
 - The installer executables are not code-signed.
