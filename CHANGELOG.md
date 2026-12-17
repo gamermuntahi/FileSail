@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to FileSail are documented in this file.
+
+FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
+The current version is stored in `FileSail/VERSION` and is shown in the application,
+installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
+(for example, `v1.1.0`). The original `1.0.0` release was published under the legacy
+tag `FileSail`.
+
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- Proper versioning system with `FileSail/VERSION`, Semantic Versioning, and this changelog.
+- The current version is displayed next to the FileSail name in the console window title
+  and the top header bar.
+- Online installers: both the graphical and console installers now require an internet
+  connection and download the latest `filesail.bat`, `assets\logo.ico`, and `VERSION`
+  files from `https://github.com/gamermuntahi/FileSail` (the `main` branch) before
+  installing. There is no offline fallback copy.
+- Installers display their own version and the version downloaded from GitHub, and record
+  the installed version in the registry.
+- `Ctrl+C` now behaves like `Esc` in the file manager.
+- Copy/move destination validation, including same-path, folder-into-itself, missing parent
+  folder, and `M:\` drive-path handling.
+
+### Changed
+
+- Reworked the console renderer to use a double-buffered C# character grid that writes
+  only changed rows atomically. This fixes the side-panel and mouse-hover flicker.
+- Password input is now masked with asterisks.
+- Relative copy/move destinations now resolve against the folder currently displayed.
+- Environment variables in copy/move destinations are expanded.
+- Moving a directory across drives now copies the directory and then removes the original
+  after the copy succeeds.
+- Rename and Create reject invalid names and path separators.
+- Directory refresh uses a single enumeration and list accumulation.
+- Launcher passes file paths through environment variables for safer quoting.
+- Console rendering now accounts for the console window's `Left` and `Top` offsets.
+- README and website updated for the new versioning, online installation, and behavior changes.
+
+### Fixed
+
+- Side-panel flicker and screen tearing caused by full redraws and separate character and
+  attribute writes.
+- Unnecessary redraws on mouse movement when hover has not changed.
+- Mouse confirmation/menu actions now handle errors and cannot use stale hit regions.
+- Info panel text no longer overlaps the Close button in short console windows.
+- Input actions and pending password callbacks are cleared on cancel.
+- Graphical installer Help no longer displays the hardcoded password.
+- Console installer Help shows `/nopath` instead of the misspelled `/noppath`.
+- Non-interactive console launches exit with a clear error instead of waiting forever.
+- Console color is reset on exit.
+
+### Removed
+
+- Embedded application payloads from the installers. Installers always fetch the latest
+  files from GitHub and fail with an error when no internet connection is available.
+
+## [1.0.0] - 2026-12-16
+
+### Added
+
+- Initial public release of FileSail.
+- Interactive terminal file manager for Windows with keyboard and mouse navigation.
+- Open, copy, move, rename, delete, create, properties, and Command Prompt actions.
+- Action menu, confirmation dialogs, and password gate for Copy/Move and Delete.
+- Graphical installer (`FileSailInstaller.exe`) and console installer
+  (`FileSailInstallerCLI.exe`) with PATH integration, Desktop shortcut, and uninstall
+  support.
+- FileSail logo, website, and documentation.
+
+[1.1.0]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.0
+[1.0.0]: https://github.com/gamermuntahi/FileSail/releases/tag/FileSail
+

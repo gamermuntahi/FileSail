@@ -9,6 +9,7 @@
 *.ps1 text eol=crlf
 *.cs  text eol=crlf
 *.md  text eol=crlf
+/FileSail/VERSION text eol=lf
 
 # Installers and image assets are binaries.
 *.exe  binary

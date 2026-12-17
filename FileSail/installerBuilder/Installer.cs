@@ -4,7 +4,10 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Security.Principal;
+using System.Text;
 using System.Windows.Forms;
+using FileSailBuild;
+using FileSailInstaller;
 using Microsoft.Win32;
 
 internal static class Program
@@ -12,15 +15,18 @@ internal static class Program
     private const string Product = "FileSail";
 
     private const string HelpText =
-        "FileSail Installer\r\n" +
+        "FileSail Installer " + BuildInfo.Version + "\r\n" +
         "\r\n" +
         "Graphical installer for the FileSail terminal file manager.\r\n" +
+        "An internet connection is required for installation. The installer\r\n" +
+        "downloads the latest application files from GitHub:\r\n" +
+        "  https://github.com/gamermuntahi/FileSail (main branch)\r\n" +
         "\r\n" +
         "Run with NO arguments to open the installer window.\r\n" +
         "\r\n" +
         "Silent / scripted options (no window is shown):\r\n" +
         "  FileSailInstaller.exe /install [/dir:\"PATH\"] [/scope:user|machine]\r\n" +
-        "                                  [/noppath] [/noshortcut] /silent\r\n" +
+        "                                  [/nopath] [/noshortcut] /silent\r\n" +
         "  FileSailInstaller.exe /uninstall /silent\r\n" +
         "  FileSailInstaller.exe /help\r\n" +
         "\r\n" +
@@ -150,7 +156,7 @@ internal class InstallerForm : Form
 
     private void InitializeComponent()
     {
-        this.Text = Product + " - Installer";
+        this.Text = Product + " " + BuildInfo.Version + " - Installer";
         this.FormBorderStyle = FormBorderStyle.FixedDialog;
         this.StartPosition = FormStartPosition.CenterScreen;
         this.MaximizeBox = false;
@@ -159,7 +165,7 @@ internal class InstallerForm : Form
         this.BackColor = SystemColors.Control;
 
         Label header = new Label();
-        header.Text = "FileSail Installer";
+        header.Text = "FileSail " + BuildInfo.Version + " Installer";
         header.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
         header.ForeColor = Color.DarkBlue;
         header.Location = new Point(20, 16);
@@ -167,7 +173,7 @@ internal class InstallerForm : Form
         this.Controls.Add(header);
 
         Label sub = new Label();
-        sub.Text = "Terminal File Manager";
+        sub.Text = "Terminal File Manager - Online Installer (internet required)";
         sub.Font = new Font("Segoe UI", 9F);
         sub.ForeColor = Color.DimGray;
         sub.Location = new Point(20, 46);
@@ -292,7 +298,7 @@ internal class InstallerForm : Form
         lblStatus = new Label();
         lblStatus.Location = new Point(8, 8);
         lblStatus.Size = new Size(470, 32);
-        lblStatus.Text = "Ready.";
+        lblStatus.Text = "Internet connection required. Choose options, then click Install.";
         lblStatus.Font = new Font("Segoe UI", 9F);
         statusPanel.Controls.Add(lblStatus);
     }
@@ -320,7 +326,7 @@ internal class InstallerForm : Form
         else
             lblAdminNote.Text = "Administrator rights: NO - current-user install only.";
         txtDir.Text = Engine.DefaultDir(_admin);
-        SetStatus("Choose options, then click Install.");
+        SetStatus("Internet connection required. Choose options, then click Install.");
     }
 
     private void btnBrowse_Click(object sender, EventArgs e)
@@ -353,12 +359,12 @@ internal class InstallerForm : Form
         progress.Visible = true;
         try
         {
-            Engine.Install(dir, scope, chkPath.Checked, chkShortcut.Checked,
+            string installedVersion = Engine.Install(dir, scope, chkPath.Checked, chkShortcut.Checked,
                 delegate(string s) { SetStatus(s); });
             txtDir.Text = dir;
-            SetStatus("Installation complete.");
+            SetStatus("FileSail " + installedVersion + " installation complete.");
             if (chkLaunch.Checked) LaunchInstalled(dir);
-            string msg = "FileSail was installed successfully.\n\nFolder: " + dir;
+            string msg = "FileSail " + installedVersion + " was installed successfully.\n\nFolder: " + dir;
             if (chkPath.Checked)
                 msg += "\n\nOpen a NEW command prompt and type:\nfilesail";
             MessageBox.Show(this, msg, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -419,16 +425,22 @@ internal class InstallerForm : Form
     private void btnHelp_Click(object sender, EventArgs e)
     {
         string help =
+            "FileSail " + BuildInfo.Version + " Installer\n\n" +
             "HOW TO INSTALL\n" +
             "1. Choose an install folder (Browse to change it).\n" +
             "2. Pick Current user or All users (admin required).\n" +
             "3. Leave 'Add to PATH' checked so 'filesail' works anywhere.\n" +
             "4. Optionally create a Desktop shortcut and/or launch after install.\n" +
             "5. Click Install.\n\n" +
+            "INTERNET REQUIRED\n" +
+            "The installer downloads the latest application files from GitHub:\n" +
+            "  https://github.com/gamermuntahi/FileSail (main branch)\n" +
+            "  FileSail/app/filesail.bat\n" +
+            "  FileSail/app/assets/logo.ico\n" +
+            "  FileSail/VERSION\n" +
+            "There is no offline copy; installation fails without a connection.\n\n" +
             "AFTER INSTALL\n" +
             "Open a NEW command prompt and type:  filesail\n\n" +
-            "SAFE MODE PASSWORD\n" +
-            "Delete and Copy/Move require: abc123\n\n" +
             "SILENT INSTALL (from Command Prompt)\n" +
             "  FileSailInstaller.exe /install /silent\n" +
             "  FileSailInstaller.exe /uninstall /silent\n\n" +
@@ -475,6 +487,8 @@ internal class InstallerForm : Form
             return;
         }
         lblStatus.Text = text;
+        try { lblStatus.Refresh(); }
+        catch { }
     }
 }
 
@@ -484,7 +498,7 @@ internal static class Engine
     private const string ShortName = "FileSail";
     private const string BatName = "filesail.bat";
     private const string IconName = "logo.ico";
-    private const string IconResource = "FileSail.ico";
+    private const string VersionFileName = "VERSION";
     private const string RegPath = @"Software\FileSail";
 
     public static bool IsAdmin()
@@ -501,42 +515,29 @@ internal static class Engine
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ShortName);
     }
 
-    public static void Install(string dir, EnvironmentVariableTarget scope, bool addPath, bool shortcut, Action<string> log)
+    public static string Install(string dir, EnvironmentVariableTarget scope, bool addPath, bool shortcut, Action<string> log)
     {
         if (string.IsNullOrWhiteSpace(dir)) throw new ArgumentException("Install folder is empty.");
         dir = Path.GetFullPath(dir);
 
-        Log(log, "Installing to: " + dir);
+        Log(log, "FileSail Installer " + BuildInfo.Version);
+        RemotePackage package = OnlinePackage.DownloadLatest(log);
+
+        Log(log, "Installing FileSail " + package.Version + " to: " + dir);
         Directory.CreateDirectory(dir);
         string batPath = Path.Combine(dir, BatName);
-
-        using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FileSail.bat"))
-        {
-            if (resource == null)
-                throw new InvalidOperationException("Embedded batch script not found in installer EXE.");
-            using (FileStream output = new FileStream(batPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                resource.CopyTo(output);
-            }
-        }
+        OnlinePackage.WriteFileReplacing(batPath, package.BatchBytes);
         Log(log, "Batch file written: " + batPath);
 
-        string iconPath = null;
-        using (Stream iconResource = Assembly.GetExecutingAssembly().GetManifestResourceStream(IconResource))
-        {
-            if (iconResource != null)
-            {
-                string assetsDir = Path.Combine(dir, "assets");
-                Directory.CreateDirectory(assetsDir);
-                iconPath = Path.Combine(assetsDir, IconName);
-                using (FileStream output = new FileStream(iconPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    iconResource.CopyTo(output);
-                }
-                Log(log, "Application icon written: " + iconPath);
-            }
-            else Log(log, "Warning: embedded icon not found; the shortcut will use the default icon.");
-        }
+        string assetsDir = Path.Combine(dir, "assets");
+        Directory.CreateDirectory(assetsDir);
+        string iconPath = Path.Combine(assetsDir, IconName);
+        OnlinePackage.WriteFileReplacing(iconPath, package.IconBytes);
+        Log(log, "Application icon written: " + iconPath);
+
+        string versionPath = Path.Combine(dir, VersionFileName);
+        OnlinePackage.WriteFileReplacing(versionPath, Encoding.UTF8.GetBytes(package.Version + "\n"));
+        Log(log, "Version file written: " + versionPath);
 
         if (addPath)
         {
@@ -567,13 +568,17 @@ internal static class Engine
             key.SetValue("InstallDir", dir, RegistryValueKind.String);
             key.SetValue("Scope", scope.ToString(), RegistryValueKind.String);
             key.SetValue("BatPath", batPath, RegistryValueKind.String);
+            key.SetValue("Version", package.Version, RegistryValueKind.String);
+            key.SetValue("InstallerVersion", BuildInfo.Version, RegistryValueKind.String);
+            key.SetValue("DownloadSource", OnlinePackage.RepositoryUrl, RegistryValueKind.String);
             if (linkPath != null) key.SetValue("Shortcut", linkPath, RegistryValueKind.String);
             else key.DeleteValue("Shortcut", false);
             if (iconPath != null) key.SetValue("IconPath", iconPath, RegistryValueKind.String);
             else key.DeleteValue("IconPath", false);
         }
 
-        Log(log, "Installation complete.");
+        Log(log, "Installation complete (FileSail " + package.Version + ").");
+        return package.Version;
     }
 
     public static string Uninstall(Action<string> log)

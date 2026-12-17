@@ -2,6 +2,9 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Security.Principal;
+using System.Text;
+using FileSailBuild;
+using FileSailInstaller;
 using Microsoft.Win32;
 
 internal static class Program
@@ -11,7 +14,7 @@ internal static class Program
     private const string BatName = "filesail.bat";
     private const string CommandName = "filesail";
     private const string IconName = "logo.ico";
-    private const string IconResource = "FileSail.ico";
+    private const string VersionFileName = "VERSION";
     private const string RegPath = @"Software\FileSail";
 
     private static bool IsAdmin()
@@ -111,13 +114,17 @@ internal static class Program
 
     private static void PrintHelp()
     {
-        Console.WriteLine(Product + " Installer (Console)");
+        Console.WriteLine(Product + " Installer (Console) " + BuildInfo.Version);
+        Console.WriteLine();
+        Console.WriteLine("An internet connection is required to install FileSail.");
+        Console.WriteLine("The installer downloads the latest application files from:");
+        Console.WriteLine("  " + OnlinePackage.RepositoryUrl + " (main branch)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine("  FileSailInstaller.exe                  open the graphical installer");
         Console.WriteLine("  FileSailInstallerCLI.exe               this console installer");
         Console.WriteLine("  FileSailInstallerCLI.exe /install [/dir:\"PATH\"] [/scope:user|machine]");
-        Console.WriteLine("                                        [/noppath] [/noshortcut] [/silent]");
+        Console.WriteLine("                                        [/nopath] [/noshortcut] [/silent]");
         Console.WriteLine("  FileSailInstallerCLI.exe /uninstall [/silent]");
         Console.WriteLine("  FileSailInstallerCLI.exe /help");
         Console.WriteLine();
@@ -127,8 +134,10 @@ internal static class Program
     private static int Interactive()
     {
         Console.WriteLine("==============================================");
-        Console.WriteLine("  " + Product + " - Installer");
+        Console.WriteLine("  " + Product + " " + BuildInfo.Version + " - Installer");
         Console.WriteLine("==============================================");
+        Console.WriteLine();
+        Console.WriteLine("An internet connection is required to download the latest files from GitHub.");
         Console.WriteLine();
         if (IsAdmin())
             Console.WriteLine("Administrator rights: YES (machine-wide install available)");
@@ -193,35 +202,30 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(dir)) throw new ArgumentException("Install folder is empty.");
         dir = Path.GetFullPath(dir);
 
-        if (!silent) Console.WriteLine("Installing " + Product + " to: " + dir);
+        if (!silent)
+        {
+            Console.WriteLine("Installing " + Product + " with FileSail Installer " + BuildInfo.Version + " to: " + dir);
+        }
 
+        Action<string> log = null;
+        if (!silent)
+        {
+            log = delegate(string message) { Console.WriteLine(message); };
+        }
+        RemotePackage package = OnlinePackage.DownloadLatest(log);
+
+        if (!silent) Console.WriteLine("Installing FileSail " + package.Version + "...");
         Directory.CreateDirectory(dir);
         string batPath = Path.Combine(dir, BatName);
+        OnlinePackage.WriteFileReplacing(batPath, package.BatchBytes);
 
-        using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FileSail.bat"))
-        {
-            if (resource == null) throw new InvalidOperationException("Embedded batch script not found in installer EXE.");
-            using (FileStream output = new FileStream(batPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                resource.CopyTo(output);
-            }
-        }
+        string assetsDir = Path.Combine(dir, "assets");
+        Directory.CreateDirectory(assetsDir);
+        string iconPath = Path.Combine(assetsDir, IconName);
+        OnlinePackage.WriteFileReplacing(iconPath, package.IconBytes);
 
-        string iconPath = null;
-        using (Stream iconResource = Assembly.GetExecutingAssembly().GetManifestResourceStream(IconResource))
-        {
-            if (iconResource != null)
-            {
-                string assetsDir = Path.Combine(dir, "assets");
-                Directory.CreateDirectory(assetsDir);
-                iconPath = Path.Combine(assetsDir, IconName);
-                using (FileStream output = new FileStream(iconPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    iconResource.CopyTo(output);
-                }
-            }
-            else if (!silent) Console.WriteLine("Warning: embedded icon not found; the shortcut will use the default icon.");
-        }
+        string versionPath = Path.Combine(dir, VersionFileName);
+        OnlinePackage.WriteFileReplacing(versionPath, Encoding.UTF8.GetBytes(package.Version + "\n"));
 
         if (addPath) AddToPath(dir, scope);
 
@@ -245,6 +249,9 @@ internal static class Program
             key.SetValue("InstallDir", dir, RegistryValueKind.String);
             key.SetValue("Scope", scope.ToString(), RegistryValueKind.String);
             key.SetValue("BatPath", batPath, RegistryValueKind.String);
+            key.SetValue("Version", package.Version, RegistryValueKind.String);
+            key.SetValue("InstallerVersion", BuildInfo.Version, RegistryValueKind.String);
+            key.SetValue("DownloadSource", OnlinePackage.RepositoryUrl, RegistryValueKind.String);
             if (linkPath != null) key.SetValue("Shortcut", linkPath, RegistryValueKind.String);
             else key.DeleteValue("Shortcut", false);
             if (iconPath != null) key.SetValue("IconPath", iconPath, RegistryValueKind.String);
@@ -254,8 +261,9 @@ internal static class Program
         if (!silent)
         {
             Console.WriteLine();
-            Console.WriteLine("Installation complete.");
+            Console.WriteLine("FileSail " + package.Version + " installation complete.");
             Console.WriteLine("  Batch file: " + batPath);
+            Console.WriteLine("  Version file: " + versionPath);
             if (addPath)
                 Console.WriteLine("  PATH updated (" + scope + "). Open a NEW cmd window and type: " + CommandName);
             if (linkPath != null)

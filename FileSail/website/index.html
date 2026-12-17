@@ -71,8 +71,8 @@ summary{list-style:none;display:flex;justify-content:space-between;gap:12px}summ
 <main class="w" id="top">
 <div class="hero"><canvas id="sea" aria-hidden="true"></canvas><h1>Take control of your files.</h1>
 <p>FileSail is an open-source file manager that runs in the Windows console. Browse and organize with the keyboard or mouse, and copy important files elsewhere if your desktop stops cooperating.</p>
-<div class="row"><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/FileSail/FileSailInstaller.exe">Download for Windows</a><a class="btn" href="#install">How to install</a></div>
-<div id="preview"><div class="term" id="term" tabindex="0" aria-label="FileSail demo. Arrows move, Enter opens, M shows actions, Backspace goes up, Escape closes."><div class="bar">FileSail (web demo)</div><div class="hd" id="path"></div><div class="gray">Enter: open  M: actions  Backspace: up</div><div class="gray">TYPE  NAME</div><div class="body"><div id="list"></div><div id="pane"></div></div><div class="st" id="status" aria-live="polite"></div></div>
+<div class="row"><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/v1.1.0/FileSailInstaller.exe">Download for Windows</a><a class="btn" href="#install">How to install</a></div>
+<div id="preview"><div class="term" id="term" tabindex="0" aria-label="FileSail demo. Arrows move, Enter opens, M shows actions, Backspace goes up, Escape closes."><div class="bar">FileSail v1.1.0 (web demo)</div><div class="hd" id="path"></div><div class="gray">Enter: open  M: actions  Backspace: up</div><div class="gray">TYPE  NAME</div><div class="body"><div id="list"></div><div id="pane"></div></div><div class="st" id="status" aria-live="polite"></div></div>
 <p>This is a simulation with sample files. It cannot see or change anything on your computer. Click a folder or file to try it.</p></div></div>
 <section><div class="grid"><div><h3>Open source</h3><p>MIT licensed.</p></div><div><h3>Built for Windows</h3><p>Verified on Windows 10 22H2, 64-bit.</p></div><div><h3>Portable</h3><p>One batch file, with no third-party libraries.</p></div></div></section>
 <section id="features"><h2>Everyday file work, without typing commands</h2><div class="grid">
@@ -84,13 +84,13 @@ summary{list-style:none;display:flex;justify-content:space-between;gap:12px}summ
 <div><h3>Command Prompt</h3><p>Press C to open one in the current folder or run a command.</p></div>
 <div><h3>Confirmations</h3><p>Copy, move and delete ask for a basic password; delete also asks you to confirm.</p></div>
 <div><h3>Batch, PowerShell and C#</h3><p>A batch launcher runs a PowerShell engine with inline C# using the Win32 Console API.</p></div>
-<div><h3>Installers</h3><p>Optional graphical and console installers, with uninstall support.</p></div></div></section>
+<div><h3>Installers</h3><p>Online graphical and console installers fetch the latest files from GitHub, with uninstall support.</p></div></div></section>
 <section><h2>Your files shouldn’t become inaccessible just because your desktop does</h2><p>If Windows still starts but the desktop, Start menu or File Explorer is unusable, FileSail may help you copy files without typing each command.</p>
 <ol class="flow"><li>Windows starts, but the desktop is unusable.</li><li>You open Command Prompt from Task Manager.</li><li>You launch FileSail.</li><li>You copy files to an external drive and verify them.</li></ol>
 <p>It cannot run if Windows does not boot, and it has not been tested in WinRE or WinPE. Recovery is never guaranteed.</p></section>
-<section id="install"><h2>Install it in three steps</h2><p>No commands needed. For Windows, verified on Windows 10 (64-bit).</p>
-<div class="row"><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/FileSail/FileSailInstaller.exe">Download installer (.exe)</a><a class="btn" href="https://github.com/gamermuntahi/FileSail/releases/download/FileSail/FileSailInstallerCLI.exe">Console installer</a></div>
-<ol class="flow"><li><b>Download</b> the installer with the button.</li><li><b>Open it.</b> If Windows says the publisher is unknown, that is because it is not code-signed. If you trust this download, choose More info, then Run anyway.</li><li><b>Click Install,</b> then open FileSail from the Desktop shortcut.</li></ol>
+<section id="install"><h2>Install it in three steps</h2><p>No commands needed. For Windows, verified on Windows 10 (64-bit). Installation requires an internet connection because the installer downloads the latest files from GitHub.</p>
+<div class="row"><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/v1.1.0/FileSailInstaller.exe">Download installer (.exe)</a><a class="btn" href="https://github.com/gamermuntahi/FileSail/releases/download/v1.1.0/FileSailInstallerCLI.exe">Console installer</a></div>
+<ol class="flow"><li><b>Download</b> the installer with the button.</li><li><b>Open it.</b> If Windows says the publisher is unknown, that is because it is not code-signed. If you trust this download, choose More info, then Run anyway.</li><li><b>Stay online and click Install.</b> The installer downloads the latest FileSail 1.1.0 files from GitHub, then you can open FileSail from the Desktop shortcut.</li></ol>
 <h3>Prefer not to install?</h3><p><a href="https://github.com/gamermuntahi/FileSail/archive/refs/heads/main.zip">Download the ZIP</a>, extract it, open the <code>FileSail</code> folder, then <code>app</code>, and double-click <code>filesail.bat</code>.</p>
 <details><summary>For developers: clone with Git</summary><p>1. Clone the repository, or download it as a ZIP from GitHub.</p><div class="code"><pre>git clone https://github.com/gamermuntahi/FileSail.git
 cd FileSail</pre><button class="copy">Copy</button></div>
@@ -98,7 +98,17 @@ cd FileSail</pre><button class="copy">Copy</button></div>
 filesail.bat</pre><button class="copy">Copy</button></div>
 </details>
 <h3>Using it</h3><p>Click a folder to open it and click a file to see actions. Copy, move and delete ask for the password described in the <a href="https://github.com/gamermuntahi/FileSail#password-limitations">README</a>. To browse another drive, start FileSail from that drive.</p></section>
-<section id="releases"><h2>Releases</h2><h3>FileSail 1.0.0, first official release</h3><p>Published 16 December 2026, tag <code>FileSail</code>.</p><div class="grid"><div><h3>Graphical installer</h3><p>A normal window with buttons. Choose this if you are unsure.</p><p><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/FileSail/FileSailInstaller.exe">Download FileSailInstaller.exe</a></p><p>393 KB. SHA-256:<br><code>a9edbc70bff773766c99f17d4724c02349bf12daaa0f9ddd3ac8129b95487f33</code></p></div><div><h3>Console installer</h3><p>A text menu or scripted commands, for advanced users.</p><p><a class="btn " href="https://github.com/gamermuntahi/FileSail/releases/download/FileSail/FileSailInstallerCLI.exe">Download FileSailInstallerCLI.exe</a></p><p>345 KB. SHA-256:<br><code>53594cd3ad8bbe2afc7069d5146192cafb7efbd73864b427d8dd04279c34f6df</code></p></div></div><p>Source code: <a href="https://github.com/gamermuntahi/FileSail/archive/refs/tags/FileSail.zip">ZIP</a> or <a href="https://github.com/gamermuntahi/FileSail/archive/refs/tags/FileSail.tar.gz">tar.gz</a>. <a href="https://github.com/gamermuntahi/FileSail/releases">All releases on GitHub</a></p><details><summary>Full release notes</summary><div class="notes"><h3>FileSail 1.0.0 — First Release</h3>
+<section id="releases"><h2>Releases</h2><h3>FileSail 1.1.0, current release</h3><p>Published 17 December 2026, tag <code>v1.1.0</code>.</p><div class="grid"><div><h3>Graphical installer</h3><p>A normal window with buttons. Choose this if you are unsure. Requires an internet connection to download the latest app files from GitHub.</p><p><a class="btn p" href="https://github.com/gamermuntahi/FileSail/releases/download/v1.1.0/FileSailInstaller.exe">Download FileSailInstaller.exe</a></p><p>217 KB. SHA-256:<br><code>122f279db3f7a191a7c6f673f79d3550c56b52febf1c6a7acc968900df23f4f8</code></p></div><div><h3>Console installer</h3><p>A text menu or scripted commands, for advanced users. Also requires an internet connection during installation.</p><p><a class="btn " href="https://github.com/gamermuntahi/FileSail/releases/download/v1.1.0/FileSailInstallerCLI.exe">Download FileSailInstallerCLI.exe</a></p><p>169 KB. SHA-256:<br><code>0c6f32f99b60718fe89196281f9a5681c2108ed359676ecd47cf90a409c9fbb0</code></p></div></div><p>Source code: <a href="https://github.com/gamermuntahi/FileSail/archive/refs/tags/v1.1.0.zip">ZIP</a> or <a href="https://github.com/gamermuntahi/FileSail/archive/refs/tags/v1.1.0.tar.gz">tar.gz</a>. <a href="https://github.com/gamermuntahi/FileSail/releases">All releases on GitHub</a></p><details open><summary>FileSail 1.1.0 release notes</summary><div class="notes"><h3>FileSail 1.1.0 — Online installer and versioning</h3>
+<p>FileSail 1.1.0 adds online installation, proper versioning and stability fixes.</p>
+<ul>
+<li><strong>Online installers:</strong> the graphical and console installers now require an internet connection and always download the latest <code>filesail.bat</code>, <code>assets/logo.ico</code> and <code>VERSION</code> from GitHub during installation.</li>
+<li><strong>Versioning:</strong> releases use Semantic Versioning with a <code>VERSION</code> file, changelog, release tags and version numbers shown in the application and installers.</li>
+<li><strong>Version in the title bar:</strong> the current version is shown next to the FileSail name in the console window title and top header bar while running.</li>
+<li><strong>Flicker fix:</strong> the interface uses a double-buffered renderer that updates only changed rows.</li>
+<li><strong>File operations and input:</strong> password input is masked, relative copy/move paths resolve against the displayed folder, cross-drive folder moves copy then remove, and invalid names are rejected.</li>
+<li><strong>Installer polish:</strong> the graphical Help window no longer displays the hardcoded password, and console help uses <code>/nopath</code>.</li>
+</ul>
+<p>Installation requires an internet connection. The application itself remains portable and works offline once installed.</p></div></details><details><summary>FileSail 1.0.0 release notes (legacy tag FileSail)</summary><div class="notes"><h3>FileSail 1.0.0 — First Release</h3>
 <p>We're excited to introduce <strong>FileSail 1.0.0</strong>, the first public release of FileSail!</p>
 <p>FileSail is a lightweight, interactive terminal-based file manager for Windows. It brings everyday file management into a simple keyboard- and mouse-driven interface, allowing you to browse folders, manage files, inspect properties, and launch Command Prompt without relying on a traditional graphical file manager.</p>
 <h3>✨ What's Included</h3>
@@ -180,7 +190,7 @@ filesail.bat</pre><button class="copy">Copy</button></div>
 <p>Thank you for checking out FileSail and supporting the project!</p>
 <p><strong>FileSail — Simple, Interactive, and Efficient Windows File Management.</strong></p></div></details><div id="newer"></div></section>
 <section><h2>Your data matters. Know what you’re doing.</h2><div class="grid">
-<div><h3>Delete is permanent</h3><p>There is no Recycle Bin or undo.</p></div><div><h3>Copies can overwrite</h3><p>Existing files may be replaced without asking. There is no progress bar, so wait for it to finish.</p></div><div><h3>Verify, then remove</h3><p>Check copies before deleting originals, and keep a separate backup. FileSail is not a backup tool.</p></div><div><h3>The password is not security</h3><p>It is written in the source code and shown as you type. It only guards against accidents.</p></div></div></section>
+<div><h3>Delete is permanent</h3><p>There is no Recycle Bin or undo.</p></div><div><h3>Copies can overwrite</h3><p>Existing files may be replaced without asking. There is no progress bar, so wait for it to finish.</p></div><div><h3>Verify, then remove</h3><p>Check copies before deleting originals, and keep a separate backup. FileSail is not a backup tool.</p></div><div><h3>The password is not security</h3><p>It is written in the source code, the password input is masked while typing, and it only guards against accidents.</p></div></div></section>
 <section><h2>Open source. Transparent by design.</h2><p>Read the code, check what it does, and report bugs or ideas through GitHub.</p><a class="btn p" href="https://github.com/gamermuntahi/FileSail">View source on GitHub</a></section>
 <section><h2>Questions</h2>
 <details open><summary>What can I do with FileSail as a file manager?</summary><p>Browse folders, open files, create, copy, move, rename and delete items, check their properties and open Command Prompt in the current folder, using the keyboard or mouse.</p></details>
@@ -188,12 +198,13 @@ filesail.bat</pre><button class="copy">Copy</button></div>
 
 <details><summary>What is FileSail, and is it free?</summary><p>A terminal file manager for Windows, free and open source under the MIT License.</p></details>
 <details><summary>Which Windows versions work?</summary><p>It was verified on Windows 10 22H2 64-bit. Windows 11, older versions and 32-bit have not been tested.</p></details>
-<details><summary>Does it need the internet?</summary><p>No. It contains no networking or telemetry code. You only need a connection to download it.</p></details>
+<details><summary>Does it need the internet?</summary><p>The FileSail application works offline and contains no networking or telemetry code. Installing with the official installer requires an internet connection because it downloads the latest files from GitHub. You can also download the portable files and run <code>filesail.bat</code> without installing.</p></details>
+<details><summary>How do I update FileSail?</summary><p>Run the installer again. It always downloads the latest application files from the <code>main</code> branch of the official GitHub repository.</p></details>
 <details><summary>Can I use it when Windows won’t boot?</summary><p>No. FileSail runs inside Windows.</p></details>
 <details><summary>Can it recover deleted data, or back up my files?</summary><p>No. It copies files you can already read; it is neither a recovery nor a backup application.</p></details>
 <details><summary>Does it support keyboard and mouse?</summary><p>Yes, both.</p></details>
 <details><summary>How do I report a bug or contribute?</summary><p>Use the <a href="https://github.com/gamermuntahi/FileSail">GitHub repository</a>.</p></details></section></main>
-<footer class="w"><section><div class="row"><img src="assets/logo-mark.png" alt="FileSail logo" width="32" height="32"><span>A terminal file manager for Windows.</span></div><div class="row"><a href="https://github.com/gamermuntahi/FileSail">GitHub</a><a href="https://github.com/gamermuntahi/FileSail#readme">Documentation</a><a href="https://github.com/gamermuntahi/FileSail/blob/HEAD/LICENSE">MIT License</a><a href="#top">Back to top</a></div><p>Copyright © 2026 ahrabd</p></section></footer>
+<footer class="w"><section><div class="row"><img src="assets/logo-mark.png" alt="FileSail logo" width="32" height="32"><span>A terminal file manager for Windows.</span></div><div class="row"><a href="https://github.com/gamermuntahi/FileSail">GitHub</a><a href="https://github.com/gamermuntahi/FileSail#readme">Documentation</a><a href="https://github.com/gamermuntahi/FileSail/blob/HEAD/LICENSE">MIT License</a><a href="#top">Back to top</a></div><p>FileSail 1.1.0 · Copyright © 2026 ahrabd</p></section></footer>
 <script>
 const $=s=>document.querySelector(s),T={'Documents':{'Taxes':{},'resume.docx':'48 KB','budget.xlsx':'31 KB'},'Pictures':{'beach.jpg':'2.4 MB'},'notes.txt':'2 KB','setup.log':'14 KB'};
 let path=[],sel=0,pane='',msg='Ready';
@@ -201,7 +212,7 @@ const dir=()=>path.reduce((d,k)=>d[k],T);
 const items=()=>{const d=dir(),k=Object.keys(d).sort((a,b)=>(typeof d[a]=='string')-(typeof d[b]=='string')||a.localeCompare(b));return path.length?['..',...k]:k};
 const isDir=n=>n=='..'||typeof dir()[n]=='object';
 function el(tag,cls,text){const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
-function draw(){const L=items(),n=L[sel];$('#path').textContent='FileSail | C:\\Demo'+path.map(p=>'\\'+p).join('');
+function draw(){const L=items(),n=L[sel];$('#path').textContent='FileSail v1.1.0 | C:\\Demo'+path.map(p=>'\\'+p).join('');
 $('#list').replaceChildren(...L.map((name,i)=>{const b=el('button','r'+(isDir(name)?' d':'')+(i==sel?' s':''),'');b.append(el('span','',isDir(name)?'[DIR]':''),el('span','',name),el('span','',isDir(name)?'':dir()[name]));b.onclick=()=>{sel=i;isDir(name)?open():menu()};return b}));
 const P=$('#pane');P.replaceChildren();
 if(pane){P.append(el('div','',(pane=='menu'?'Actions: ':'Properties: ')+n));
@@ -232,7 +243,7 @@ new IntersectionObserver(([e])=>{const was=on;on=e.isIntersecting;if(on&&!was)re
 requestAnimationFrame(paint);
 document.querySelectorAll('.grid>div').forEach(d=>d.onpointermove=e=>{const r=d.getBoundingClientRect();d.style.setProperty('--x',e.clientX-r.left+'px');d.style.setProperty('--y',e.clientY-r.top+'px')})}
 </script><script>
-fetch('https://api.github.com/repos/gamermuntahi/FileSail/releases').then(r=>r.ok?r.json():[]).then(list=>{for(const r of list){if(r.tag_name=='FileSail'||r.draft)continue;
+fetch('https://api.github.com/repos/gamermuntahi/FileSail/releases').then(r=>r.ok?r.json():[]).then(list=>{for(const r of list){if(r.draft||r.tag_name=='FileSail'||r.tag_name=='v1.1.0')continue;
 const d=document.createElement('details'),add=(t,x)=>{const e=document.createElement(t);e.textContent=x;d.append(e);return e};
 add('summary',(r.name||r.tag_name)+(r.prerelease?' (pre-release)':'')+', '+new Date(r.published_at).toLocaleDateString('en-GB',{dateStyle:'long'}));
 add('div',r.body||'').style.whiteSpace='pre-wrap';
