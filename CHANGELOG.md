@@ -14,7 +14,8 @@ tag `FileSail`.
 
 - Released the current application as version 1.1.2.
 - Updated version references in the application, installers, website, and documentation.
-- No functional changes from version 1.1.0; this release republishes the current application under the `v1.1.2` tag.
+- Installers fetch raw GitHub files through the explicit `refs/heads/main` path to avoid stale cached branch responses.
+- No other functional changes from version 1.1.0; this release republishes the current application under the `v1.1.2` tag.
 
 ## [1.1.0] - 2026-12-17
 

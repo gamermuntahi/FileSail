@@ -22,7 +22,9 @@ namespace FileSailInstaller
     internal static class OnlinePackage
     {
         public const string RepositoryUrl = "https://github.com/gamermuntahi/FileSail";
-        public const string RawBaseUrl = "https://raw.githubusercontent.com/gamermuntahi/FileSail/main/";
+        // Use the explicit refs/heads/main raw path so GitHub serves the current main
+        // branch contents instead of a stale cached copy of the short branch URL.
+        public const string RawBaseUrl = "https://raw.githubusercontent.com/gamermuntahi/FileSail/refs/heads/main/";
         public const string BatchUrl = RawBaseUrl + "FileSail/app/filesail.bat";
         public const string IconUrl = RawBaseUrl + "FileSail/app/assets/logo.ico";
         public const string VersionUrl = RawBaseUrl + "FileSail/VERSION";
