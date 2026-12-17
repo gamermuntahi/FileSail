@@ -5,8 +5,16 @@ All notable changes to FileSail are documented in this file.
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
-(for example, `v1.1.0`). The original `1.0.0` release was published under the legacy
+(for example, `v1.1.2`). The original `1.0.0` release was published under the legacy
 tag `FileSail`.
+
+## [1.1.2] - 2026-12-17
+
+### Changed
+
+- Released the current application as version 1.1.2.
+- Updated version references in the application, installers, website, and documentation.
+- No functional changes from version 1.1.0; this release republishes the current application under the `v1.1.2` tag.
 
 ## [1.1.0] - 2026-12-17
 
@@ -72,6 +80,7 @@ tag `FileSail`.
   support.
 - FileSail logo, website, and documentation.
 
+[1.1.2]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.2
 [1.1.0]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gamermuntahi/FileSail/releases/tag/FileSail
 

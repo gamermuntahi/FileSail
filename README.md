@@ -611,7 +611,7 @@ FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINO
 
 - `FileSail/VERSION` is the source-of-truth version number for the current release.
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
-- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.0`). The original `1.0.0` release used the legacy tag `FileSail`.
+- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.2`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.
 - The FileSail application reads `VERSION` from its own folder or the parent repository folder, falling back to a version embedded in `filesail.bat`, and shows it in the console window title and the header bar.
 - The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, and writes the version into the installer assembly metadata.
