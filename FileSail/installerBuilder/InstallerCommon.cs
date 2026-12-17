@@ -79,6 +79,10 @@ namespace FileSailInstaller
                 throw new InvalidOperationException(
                     "The filesail.bat file downloaded from GitHub does not look like a valid FileSail launcher.");
             }
+            // GitHub raw serves the repository's normalized LF line endings. The launcher
+            // must be installed with Windows CRLF line endings.
+            batchText = batchText.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            batchBytes = new UTF8Encoding(false).GetBytes(batchText);
 
             byte[] iconBytes = DownloadBytes(IconUrl, "assets/logo.ico", MaxIconBytes, log);
             if (iconBytes.Length < 6 || iconBytes[0] != 0 || iconBytes[1] != 0 ||

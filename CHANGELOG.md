@@ -52,6 +52,7 @@ tag `FileSail`.
 - Console installer Help shows `/nopath` instead of the misspelled `/noppath`.
 - Non-interactive console launches exit with a clear error instead of waiting forever.
 - Console color is reset on exit.
+- Downloaded `filesail.bat` files are normalized to Windows CRLF line endings before installation.
 
 ### Removed
 
