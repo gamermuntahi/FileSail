@@ -35,7 +35,7 @@ FileSail is primarily an everyday file management application, not a dedicated d
 
 FileSail is a portable Windows application delivered as a single batch file. It runs an embedded Windows PowerShell engine with inline C# and uses the Win32 Console API to draw its interface and read keyboard and mouse input. No third-party libraries are required.
 
-The application opens in the folder where it was launched. It does not have an address bar, a drive picker, or a search box. To work on another drive, start FileSail from that drive or from a folder on it (see [Starting FileSail](#starting-filesail)).
+The application opens in the folder where it was launched. The main browser does not have an address bar, a drive picker, or a search box. To browse another drive, start FileSail from that drive or from a folder on it (see [Starting FileSail](#starting-filesail)); the copy and move destination picker can also list ready drives.
 
 | FileSail is | FileSail is not |
 |---|---|
@@ -73,7 +73,8 @@ The application opens in the folder where it was launched. It does not have an a
 Select an item and press `M`, press `Enter` on a file, or click a file to open the action menu. The available actions depend on the selected item:
 
 - Open / Run
-- Copy / Move
+- Copy to...
+- Move to...
 - Rename
 - Delete
 - Properties / Info
@@ -89,7 +90,7 @@ The `..` parent entry only offers **Open**.
 
 ### Delete confirmation
 
-Copy/Move proceeds after you enter a destination path. Delete asks for a separate confirmation before the item is permanently removed.
+**Copy to...** and **Move to...** open a destination picker. Delete asks for a separate confirmation before the item is permanently removed.
 
 ### Installer
 
@@ -333,7 +334,17 @@ Keys inside dialogs:
 |---|---|---|
 | Input prompt | `Enter` | Submit the text. |
 | Input prompt | `Esc` | Cancel the prompt. |
-| Input prompt | `Backspace` | Delete the last character. |
+| Input prompt | `Left Arrow`, `Right Arrow` | Move the text cursor. |
+| Input prompt | `Home`, `End` | Jump to the start or end of the text. |
+| Input prompt | `Backspace`, `Delete` | Delete the character before or at the cursor. |
+| Input prompt | `Ctrl+V` | Paste text from the clipboard. |
+| Destination picker | `Up Arrow`, `Down Arrow` | Move between entries. |
+| Destination picker | `Enter` or `Right Arrow` | Open a folder, select a drive, or activate the highlighted entry. |
+| Destination picker | `U` | Use the displayed folder as the destination. |
+| Destination picker | `Backspace` or `Left Arrow` | Go up one folder, or leave the drives list. |
+| Destination picker | `T` | Type a destination path instead of browsing. |
+| Destination picker | `Esc` | Cancel the copy or move. |
+| Destination picker | `Page Up`, `Page Down`, `Home`, `End` | Move the selection quickly. |
 | Action menu | `Up Arrow`, `Down Arrow` | Move between actions. |
 | Action menu | `Enter` | Run the highlighted action. |
 | Action menu | `Esc` | Close the menu. |
@@ -353,8 +364,10 @@ In browse mode, `Esc` exits the application. In a dialog, `Esc` closes the dialo
 | Click a folder or the `..` entry | Open it. |
 | Click a file | Open the action menu for that file. |
 | Click an action, a confirmation button, or **Close** | Activate it. |
+| Click an entry in the destination picker | Open a folder or drive, go up, or activate **[ Use this folder ]**, **[ Type a path... ]**, or **[ Drives ]**. |
 | Hover over a list item or menu action | Highlight it. |
 | Mouse wheel in the file list | Move the selection by three items. |
+| Mouse wheel in the destination picker | Move the selection by three items. |
 | Mouse wheel in the action menu | Move the selection by one action. |
 
 FileSail uses single clicks; a double-click is not required.
@@ -366,8 +379,8 @@ Most operations are available from the action menu. Select an item, press `M`, a
 | Operation | How to access it | Result |
 |---|---|---|
 | Open / Run | **Open / Run** in the menu, or `Enter` on a folder | Opens a folder, or opens a file with its Windows file association. |
-| Copy | **Copy / Move** in the menu | Copies the item to a destination path. |
-| Move | **Copy / Move** with an `m:` destination prefix | Moves the item to a destination path. |
+| Copy | **Copy to...** in the menu | Opens the destination picker; copies the item into the chosen folder or path. |
+| Move | **Move to...** in the menu | Opens the destination picker; moves the item into the chosen folder or path. |
 | Rename | **Rename** in the menu | Renames the item in its current folder. |
 | Delete | **Delete** in the menu | Permanently deletes the item recursively. |
 | Create | `N`, or **Create New File / Folder** | Creates an empty file or a new folder. |
@@ -377,24 +390,32 @@ Most operations are available from the action menu. Select an item, press `M`, a
 ### Copy and move
 
 1. Select the item and press `M`.
-2. Choose **Copy / Move**.
-3. Enter a destination path. Press `Enter` to continue, or `Esc` to cancel.
+2. Choose **Copy to...** or **Move to...**.
+3. The destination picker opens at the folder currently shown by FileSail.
+   - Select a folder with the arrow keys or mouse, then press `Enter` (or click it) to open it.
+   - Press `U` or select **[ Use this folder ]** to place the item in the displayed folder.
+   - Press `Backspace` or `Left Arrow` to go up. Select **[ Drives ]** to choose another ready drive.
+   - Press `T` or select **[ Type a path... ]** to type a destination path instead. For example, entering `renamed.txt` in the typed-path prompt places the item under that new name in the main file browser folder where you opened the action menu. While typing, use `Left`, `Right`, `Home`, `End`, `Delete`, `Backspace`, and `Ctrl+V` to paste.
+   - Press `Esc` to cancel.
+4. FileSail performs the operation and shows the result in the status bar. If validation or the operation fails, the picker stays open with the error so you can choose another destination or press `T` to correct the path.
 
-Destination behavior:
+Choosing the displayed folder places the item inside it with its current name. When you type a path:
 
-- The default action is **copy**.
-- Prefix the destination with `m:` to **move** instead, for example `m: D:\Archive`.
-- If the destination is an existing folder, the item is placed inside it with its current name.
-- If the destination includes a file name, that name is used.
-- Copy uses recursive copying and a force flag, so it can overwrite existing files without a separate overwrite confirmation.
-- Move also uses a force flag.
-- Relative destinations are resolved against the folder currently shown by FileSail. For example, `dest\file.txt` resolves inside the displayed folder, not the folder where FileSail was launched.
-- Environment variables such as `%USERPROFILE%` are expanded before the destination is resolved.
+- If the path is an existing folder, the item is placed inside it with its current name.
+- Otherwise the path is used as the full target path, so the final part can rename the item.
+- Relative typed paths are resolved against the main file browser folder where you opened the action menu, not the destination folder shown in the picker and not the folder where FileSail was launched. Environment variables such as `%USERPROFILE%` and a leading `~` are expanded.
 - FileSail rejects a destination that is the same as the source, a folder copy or move into the folder itself, or a path whose parent folder does not exist.
 
-Absolute destination paths are still recommended, especially during recovery work.
+Merge and overwrite behavior:
 
-If you move a directory to another drive, FileSail copies the directory and then removes the original after the copy succeeds. For important data, verify the copy before relying on it.
+- Copying a folder into a folder that already contains a folder with the same name merges them instead of creating an extra nested folder. Files with the same name are overwritten, and other files already in the destination are kept.
+- Moving a folder into a folder that already contains a folder with the same name also merges them, then removes the source folder.
+- Copying or moving a file onto an existing file replaces it, including read-only destination files.
+- Copy and move use force semantics and do not ask for a separate overwrite confirmation.
+
+Moving a folder to a new destination on the same drive moves it directly. When merging folders or moving a folder to another drive, FileSail copies the contents to the destination and then removes the source after the copy completes without error. If removing the source fails after copying, FileSail reports the error and leaves both the copied data and the original in place. If a copy fails partway through, a partial destination may remain; check the destination and remove partial copies manually if needed.
+
+Symbolic links and directory junctions are not followed during recursive folder copy or move; FileSail stops with an error instead of risking loops or duplicate data. Selecting a symbolic link or junction itself as the item to copy or move is also rejected.
 
 The interface does not display transfer progress and cannot cancel a copy or move once it has started. Wait for the operation to finish.
 
@@ -475,19 +496,20 @@ FileSail is a file management utility, not a substitute for a dedicated backup s
 
 ### Safe copy and move
 
-- Resolve relative destination paths against the currently displayed folder, and check the resulting path before starting.
+- Relative typed destination paths resolve against the main file browser folder and are checked before starting. The destination picker header shows the folder that will receive the item.
 - Check the destination drive letter before starting.
 - Make sure the destination has enough free space. File system limits, such as FAT32's per-file size limit, still apply.
 - Copy first, verify the copy, and only then delete the original.
-- Moving a directory to another drive copies it and then removes the original; prefer copying and verifying manually for important data.
+- Moving or merging a directory copies it and then removes the original; prefer copying and verifying manually for important data.
 - Do not interrupt a copy, move, or delete. The interface does not provide progress or cancellation once the operation starts.
-- Expect existing files to be overwritten during a copy or move, because the operations use a force flag and do not ask for a second overwrite confirmation.
+- Expect existing files to be overwritten during a copy or move, because the operations use force semantics and do not ask for a second overwrite confirmation.
+- If a copy or move fails partway through, inspect the destination for partial files before retrying or deleting anything.
 
 Always verify copied files before removing the originals.
 
 ### Overwriting and permissions
 
-Copy and move operations can overwrite existing files. There is no separate overwrite prompt after the destination is entered.
+Copy and move operations can overwrite existing files, and copying or moving a folder onto an existing same-name folder merges their contents. There is no separate overwrite prompt after the destination is chosen.
 
 FileSail inherits the permissions of the Windows user running it. It does not elevate privileges, change NTFS permissions, bypass BitLocker, or unlock protected files. Operations on system folders or files owned by another account may fail.
 
@@ -497,7 +519,7 @@ The uninstaller only removes `filesail.bat`, `VERSION`, and `assets\logo.ico` fr
 
 ### Confirmations and encryption
 
-Copy/Move and Rename proceed as soon as you submit the destination or new name. Delete asks for confirmation, but there is no Recycle Bin or undo. FileSail has no password prompt or access-control system.
+**Copy to...** and **Move to...** run as soon as you choose a destination folder or submit a typed path, and **Rename** runs as soon as you submit the new name. Delete asks for confirmation, but there is no Recycle Bin or undo. FileSail has no password prompt or access-control system.
 
 FileSail does not encrypt files and does not store encrypted copies. Use Windows permissions, BitLocker, or an encrypted container to protect sensitive data from other users.
 
@@ -589,7 +611,7 @@ FileSail does not bypass BitLocker, NTFS permissions, account protections, or lo
 3. Run FileSail from its folder. If it is installed and on PATH, run `filesail`. Otherwise, run the full path to `filesail.bat`. If you are using a USB drive, check its drive letter first.
 4. Navigate to the files you need. Copy rather than move whenever possible.
 5. Connect the destination drive and note its drive letter.
-6. Select an item, press `M`, choose **Copy / Move**, and provide an absolute destination path such as `E:\Rescue`.
+6. Select an item, press `M`, and choose **Copy to...**. In the destination picker, select **[ Drives ]** to reach the destination drive, or press `T` and type an absolute destination path such as `E:\Rescue` (or choose a folder in the picker and press `U`).
 7. Wait for the operation to finish. There is no progress bar; do not close the window or remove the drive while files are being written.
 8. Verify the copied files by opening them or comparing their sizes. Only then consider removing the originals; keeping the originals until the data is secured is safer.
 9. If a file cannot be copied because it is locked or protected, close the program using it or use an appropriate offline recovery tool.
@@ -625,7 +647,7 @@ FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINO
 
 - `FileSail/VERSION` is the source-of-truth version number for the current release.
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
-- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.4`). The original `1.0.0` release used the legacy tag `FileSail`.
+- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.5`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.
 - The FileSail application reads `VERSION` from its own folder or the parent repository folder, falling back to a version embedded in `filesail.bat`, and shows it in the console window title and the header bar.
 - The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, writes complete assembly metadata (including file and product version), and generates `FileSail/SHA256SUMS.txt` for the release assets.
@@ -681,7 +703,7 @@ filesail/  (repository root)
 
 ### Navigation
 
-- FileSail has no drive picker, address bar, or "go to path" command. Start it from the drive or folder you want to browse.
+- The main browser has no drive picker, address bar, or "go to path" command. Start it from the drive or folder you want to browse. The copy and move destination picker can list ready drives and open folders.
 - There is no search, filter, tab, or multi-select support.
 - Sorting is fixed: directories first, then files, each sorted by name.
 - There is no network browser. You can work with a path only if Windows can access it.
@@ -689,15 +711,17 @@ filesail/  (repository root)
 ### Copy, move, and delete
 
 - Deletion is permanent; there is no Recycle Bin or undo.
-- Copy and move can overwrite existing files without a separate overwrite confirmation.
+- Copy and move can overwrite existing files without a separate overwrite confirmation. Folder copies and moves merge into an existing same-name folder.
+- Symbolic links and directory junctions are not followed during recursive folder copy or move.
 - Copy, move, and delete operations do not show progress and cannot be cancelled from the interface.
+- A failed copy or move can leave partial files in the destination; check the destination before retrying or deleting anything.
 - Files that are in use, locked, or protected by permissions may not be copied or deleted.
 - There is no file preview, text editor, archive tool, or built-in checksum verification.
 
 ### Security
 
 - FileSail has no password prompt and does not encrypt files or store encrypted copies.
-- Copy/Move, Rename, and Create run immediately once you submit the input; only Delete asks for confirmation.
+- **Copy to...**, **Move to...**, **Rename**, and **Create** run immediately once you choose a destination or submit the input; only Delete asks for confirmation.
 - FileSail does not elevate privileges, bypass permissions, bypass BitLocker, or recover deleted data.
 - Custom commands run with your account permissions.
 
@@ -724,7 +748,7 @@ filesail/  (repository root)
 | Install fails with a network error | An internet connection is required to install FileSail. Check the connection, proxy, or firewall. The installer must reach `github.com` and GitHub release-asset hosts (`*.githubusercontent.com`) to download the latest release's `SHA256SUMS.txt`, `VERSION`, `filesail.bat`, and `logo.ico` from `https://github.com/gamermuntahi/FileSail/releases/latest`; nothing is installed when a download fails. If the error says the latest release does not contain an asset, the release is missing a required upload. |
 | Install fails with a SHA-256 or release consistency error | A downloaded file did not match the release `SHA256SUMS.txt`, or `VERSION` and `filesail.bat` reported different versions. Installation is cancelled before any files are written. Check for a proxy or network interference, confirm the release assets on GitHub, and do not bypass verification. |
 | "Cannot open file" | The file may have no associated application, may be blocked by permissions, or may be in use. Try opening it from Windows Explorer or Command Prompt to confirm the cause. |
-| Copy or move fails | Check the destination path, drive letter, free space, and permissions. Relative paths resolve against the displayed folder, and the destination's parent folder must already exist. Moving a directory across drives copies it and then deletes the original; prefer copying and verifying manually for important data. |
+| Copy or move fails | Check the destination folder, drive letter, free space, and permissions. In the destination picker, use **[ Drives ]** for another drive, or press `T` to type a full path. A typed destination's parent folder must already exist, and the source and destination cannot be the same. Moving or merging a directory copies it and then deletes the original; prefer copying and verifying manually for important data. Symbolic links and junctions are not followed. |
 | Delete fails | The file may be in use or protected by permissions. Close the program using it and check the file's security settings. |
 | A long operation appears frozen | FileSail performs the operation synchronously and does not draw progress. Wait for it to finish instead of closing the window. |
 | The FileSail icon is missing | Keep `assets\logo.ico` in the `assets` folder beside `filesail.bat`, or reinstall FileSail so the installer downloads the icon. |

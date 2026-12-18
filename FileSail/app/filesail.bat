@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 # Current version. VERSION next to the app (or one folder up in the repository layout) takes
 # precedence; the embedded fallback below keeps a standalone batch file working.
-$script:appVersion = '1.1.4'
+$script:appVersion = '1.1.5'
 $script:versionFromFile = $false
 $versionDirs = @()
 if ($env:FS_HOME) {
@@ -355,19 +355,32 @@ $script:items = @()
 $script:selected = 0
 $script:scroll = 0
 $script:statusMsg = 'Ready. Arrows/Mouse navigate, Enter=open folder / file menu, M=actions, Backspace=up, N=new, C=command, Esc=exit.'
-$script:mode = 'browse' # browse | menu | input | confirm | info
+$script:mode = 'browse' # browse | menu | input | confirm | info | dest
 $script:menuIndex = 0
 $script:menuButtons = @()
 $script:menuItem = $null
 $script:inputPrompt = ''
 $script:inputText = ''
+$script:inputCursor = 0
 $script:inputAction = $null
+$script:inputCancelMode = 'browse'
+$script:inputCancelStatus = 'Input cancelled.'
 $script:confirmPrompt = ''
 $script:confirmButtons = @('Yes','No')
 $script:confirmIndex = 1
 $script:confirmAction = $null
 $script:infoLines = @()
 $script:actionItem = $null
+$script:destAction = 'copy' # copy | move
+$script:destItem = $null
+$script:destPath = ''
+$script:destPreviousPath = $null
+$script:destDrives = $false
+$script:destItems = @()
+$script:destSelected = 0
+$script:destScroll = 0
+$script:destHoverIndex = -1
+$script:destLastInput = ''
 
 function Refresh-Items {
     $script:items = Get-DirectoryItems $script:currentPath
@@ -408,15 +421,18 @@ function Show-ActionMenu($item) {
     $script:hoverIndex = -1
     $script:hoverMenuIndex = -1
     if ($item.IsUp) { $script:menuButtons = @('Open') }
-    elseif ($item.IsDir) { $script:menuButtons = @('Open','Copy / Move','Rename','Delete','Properties / Info','Create New File / Folder','Cancel') }
-    else { $script:menuButtons = @('Open / Run','Copy / Move','Rename','Delete','Properties / Info','Create New File / Folder','Cancel') }
+    elseif ($item.IsDir) { $script:menuButtons = @('Open','Copy to...','Move to...','Rename','Delete','Properties / Info','Create New File / Folder','Cancel') }
+    else { $script:menuButtons = @('Open / Run','Copy to...','Move to...','Rename','Delete','Properties / Info','Create New File / Folder','Cancel') }
 }
 
-function Begin-Input([string]$prompt, [string]$default, [scriptblock]$action) {
+function Begin-Input([string]$prompt, [string]$default, [scriptblock]$action, [string]$cancelMode = 'browse', [string]$cancelStatus = 'Input cancelled.') {
     $script:mode = 'input'
     $script:inputPrompt = $prompt
     $script:inputText = $default
+    $script:inputCursor = $default.Length
     $script:inputAction = $action
+    $script:inputCancelMode = $cancelMode
+    $script:inputCancelStatus = $cancelStatus
     $script:hoverIndex = -1
     $script:hoverMenuIndex = -1
 }
@@ -428,6 +444,318 @@ function Begin-Confirm([string]$prompt, [scriptblock]$action) {
     $script:confirmAction = $action
     $script:hoverIndex = -1
     $script:hoverMenuIndex = -1
+}
+
+function Clear-OverwriteAttributes([string]$path) {
+    $attr = [IO.File]::GetAttributes($path)
+    $mask = [int][IO.FileAttributes]::ReadOnly -bor [int][IO.FileAttributes]::Hidden -bor [int][IO.FileAttributes]::System
+    if (([int]$attr -band $mask) -ne 0) {
+        $newAttr = [IO.FileAttributes](([int]$attr) -band (-bnot $mask))
+        [IO.File]::SetAttributes($path, $newAttr)
+    }
+}
+
+function Copy-FileForce([string]$sourceFile, [string]$targetFile) {
+    if ([IO.Directory]::Exists($targetFile)) { throw "Cannot replace existing folder '$targetFile' with a file." }
+    $srcAttrs = [IO.File]::GetAttributes($sourceFile)
+    if (($srcAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot copy symbolic link or reparse point: $sourceFile" }
+    if ([IO.File]::Exists($targetFile)) { Clear-OverwriteAttributes $targetFile }
+    [IO.File]::Copy($sourceFile, $targetFile, $true)
+    try { [IO.File]::SetAttributes($targetFile, $srcAttrs) } catch {}
+    try { [IO.File]::SetLastWriteTimeUtc($targetFile, [IO.File]::GetLastWriteTimeUtc($sourceFile)) } catch {}
+}
+
+function Copy-DirectoryForce([string]$sourceDir, [string]$targetDir) {
+    if ([IO.File]::Exists($targetDir)) { throw "Cannot replace existing file '$targetDir' with a folder." }
+    $rootAttrs = [IO.File]::GetAttributes($sourceDir)
+    if (($rootAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot copy symbolic link or junction: $sourceDir" }
+    $created = -not [IO.Directory]::Exists($targetDir)
+    if ($created) {
+        [void][IO.Directory]::CreateDirectory($targetDir)
+    }
+    $srcInfo = New-Object System.IO.DirectoryInfo -ArgumentList $sourceDir
+    foreach ($entry in $srcInfo.GetFileSystemInfos()) {
+        $entryAttrs = [IO.File]::GetAttributes($entry.FullName)
+        if (($entryAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Cannot copy symbolic link or junction: $($entry.FullName)"
+        }
+        $dest = Join-Path $targetDir $entry.Name
+        if ($entry -is [System.IO.DirectoryInfo]) {
+            Copy-DirectoryForce $entry.FullName $dest
+        } else {
+            Copy-FileForce $entry.FullName $dest
+        }
+    }
+    if ($created) {
+        try {
+            $srcDirAttrs = [IO.File]::GetAttributes($sourceDir)
+            $destDirAttrs = [IO.FileAttributes]([int]$srcDirAttrs -band (-bnot [int][IO.FileAttributes]::ReparsePoint))
+            [IO.File]::SetAttributes($targetDir, $destDirAttrs)
+        } catch {}
+    }
+}
+
+function Move-FileForce([string]$sourceFile, [string]$targetFile) {
+    if ([IO.Directory]::Exists($targetFile)) { throw "Cannot replace existing folder '$targetFile' with a file." }
+    $srcAttrs = [IO.File]::GetAttributes($sourceFile)
+    if (($srcAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot move symbolic link or reparse point: $sourceFile" }
+    if ([IO.File]::Exists($targetFile)) { Clear-OverwriteAttributes $targetFile }
+    $sameVolume = ([IO.Path]::GetPathRoot($sourceFile) -ieq [IO.Path]::GetPathRoot($targetFile))
+    if ($sameVolume) {
+        Move-Item -LiteralPath $sourceFile -Destination $targetFile -Force -ErrorAction Stop
+    } else {
+        Copy-FileForce $sourceFile $targetFile
+        try { Remove-Item -LiteralPath $sourceFile -Force -ErrorAction Stop }
+        catch { throw "Copied to '$targetFile' but could not remove the source file '$sourceFile': $($_.Exception.Message)" }
+    }
+}
+
+function Move-DirectoryForce([string]$sourceDir, [string]$targetDir) {
+    if ([IO.File]::Exists($targetDir)) { throw "Cannot replace existing file '$targetDir' with a folder." }
+    $rootAttrs = [IO.File]::GetAttributes($sourceDir)
+    if (($rootAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot move symbolic link or junction: $sourceDir" }
+    $sameVolume = ([IO.Path]::GetPathRoot($sourceDir) -ieq [IO.Path]::GetPathRoot($targetDir))
+    if ($sameVolume -and -not [IO.Directory]::Exists($targetDir)) {
+        Move-Item -LiteralPath $sourceDir -Destination $targetDir -Force -ErrorAction Stop
+        return
+    }
+    Copy-DirectoryForce $sourceDir $targetDir
+    try { Remove-Item -LiteralPath $sourceDir -Recurse -Force -ErrorAction Stop }
+    catch { throw "Copied to '$targetDir' but could not remove the source folder '$sourceDir': $($_.Exception.Message)" }
+}
+
+function Resolve-CopyMovePaths([string]$srcPath, [string]$destInput, [bool]$destIsFolder) {
+    if ([string]::IsNullOrWhiteSpace($destInput)) { throw 'Destination path is empty.' }
+    $text = $destInput.Trim()
+    if ($text.Length -ge 2 -and (($text[0] -eq [char]34 -and $text[$text.Length-1] -eq [char]34) -or ($text[0] -eq [char]39 -and $text[$text.Length-1] -eq [char]39))) {
+        $text = $text.Substring(1, $text.Length - 2).Trim()
+    }
+    if (-not $text) { throw 'Destination path is empty.' }
+    $text = [Environment]::ExpandEnvironmentVariables($text)
+    if ($text -eq '~') { $text = $env:USERPROFILE }
+    elseif ($text -match '^~[\\/](.+)$' -and $env:USERPROFILE) { $text = Join-Path $env:USERPROFILE $matches[1] }
+    $endsWithSeparator = $text.EndsWith('\') -or $text.EndsWith('/')
+    if (-not [IO.Path]::IsPathRooted($text)) {
+        if ($destIsFolder) { $text = Join-Path $script:destPath $text }
+        else { $text = Join-Path $script:currentPath $text }
+    }
+    $full = [IO.Path]::GetFullPath($text)
+    $srcFull = [IO.Path]::GetFullPath($srcPath)
+    $isExistingDir = [IO.Directory]::Exists($full)
+    if ($destIsFolder -and -not $isExistingDir) {
+        throw "Destination folder does not exist: $full"
+    }
+    if ($isExistingDir) {
+        $leaf = [IO.Path]::GetFileName($srcFull.TrimEnd('\','/'))
+        $full = [IO.Path]::GetFullPath((Join-Path $full $leaf))
+    } elseif ($endsWithSeparator) {
+        throw "Destination folder does not exist: $full"
+    }
+    $srcNorm = $srcFull.TrimEnd('\','/')
+    $dstNorm = $full.TrimEnd('\','/')
+    if ($dstNorm -ieq $srcNorm) {
+        throw 'Source and destination are the same. Choose another folder, or press T to enter a new name.'
+    }
+    if ([IO.Directory]::Exists($srcFull)) {
+        $prefix = $srcNorm + '\'
+        if ($full.Length -gt $srcNorm.Length -and $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Cannot copy or move a folder into itself.'
+        }
+    }
+    $parent = [IO.Path]::GetDirectoryName($full)
+    if (-not $parent -or -not [IO.Directory]::Exists($parent)) {
+        throw "Destination folder does not exist: $parent"
+    }
+    return $full
+}
+
+function Invoke-CopyMoveOperation([string]$src, [string]$target, [bool]$move) {
+    $srcIsDir = [IO.Directory]::Exists($src)
+    $srcIsFile = [IO.File]::Exists($src)
+    if (-not $srcIsDir -and -not $srcIsFile) { throw "Source item no longer exists: $src" }
+    if ($srcIsFile -and [IO.Directory]::Exists($target)) { throw "Cannot replace existing folder '$target' with a file." }
+    if ($srcIsDir -and [IO.File]::Exists($target)) { throw "Cannot replace existing file '$target' with a folder." }
+    if ($move) {
+        if ($srcIsDir) { Move-DirectoryForce $src $target } else { Move-FileForce $src $target }
+    } else {
+        if ($srcIsDir) { Copy-DirectoryForce $src $target } else { Copy-FileForce $src $target }
+    }
+}
+
+function Get-DestinationItems {
+    $items = New-Object System.Collections.ArrayList
+    if ($script:destDrives) {
+        if ($script:destPreviousPath) {
+            [void]$items.Add([pscustomobject]@{ Name='..'; FullName=$script:destPreviousPath; IsDir=$true; IsUp=$true; Kind='parent'; Size=''; Modified=$null })
+        }
+        try {
+            foreach ($drv in ([IO.DriveInfo]::GetDrives() | Sort-Object Name)) {
+                if (-not $drv.IsReady) { continue }
+                $label = ''
+                try { if ($drv.VolumeLabel) { $label = '  (' + $drv.VolumeLabel + ')' } } catch {}
+                [void]$items.Add([pscustomobject]@{ Name=($drv.Name + $label); FullName=$drv.RootDirectory.FullName; IsDir=$true; IsUp=$false; Kind='drive'; Size=''; Modified=$null })
+            }
+        } catch { $script:statusMsg = "Cannot list drives: $($_.Exception.Message)" }
+        return ,$items.ToArray()
+    }
+    [void]$items.Add([pscustomobject]@{ Name='[ Use this folder ]'; FullName=$script:destPath; IsDir=$true; IsUp=$false; Kind='use'; Size=''; Modified=$null })
+    [void]$items.Add([pscustomobject]@{ Name='[ Type a path... ]'; FullName=''; IsDir=$false; IsUp=$false; Kind='type'; Size=''; Modified=$null })
+    $parent = Get-ParentPath $script:destPath
+    if ($parent) {
+        [void]$items.Add([pscustomobject]@{ Name='..'; FullName=$parent; IsDir=$true; IsUp=$true; Kind='parent'; Size=''; Modified=$null })
+    }
+    [void]$items.Add([pscustomobject]@{ Name='[ Drives ]'; FullName=''; IsDir=$true; IsUp=$false; Kind='drives'; Size=''; Modified=$null })
+    try {
+        $dirs = New-Object System.Collections.ArrayList
+        foreach ($entry in (Get-ChildItem -LiteralPath $script:destPath -Force -ErrorAction Stop)) {
+            if ($entry.PSIsContainer) {
+                [void]$dirs.Add([pscustomobject]@{ Name=$entry.Name; FullName=$entry.FullName; IsDir=$true; IsUp=$false; Kind='dir'; Size='<DIR>'; Modified=$entry.LastWriteTime })
+            }
+        }
+        foreach ($d in ($dirs | Sort-Object Name)) { [void]$items.Add($d) }
+    } catch {
+        $script:statusMsg = "Cannot read destination folder: $($_.Exception.Message)"
+    }
+    return ,$items.ToArray()
+}
+
+function Refresh-DestItems {
+    $script:destItems = Get-DestinationItems
+    if ($script:destSelected -ge $script:destItems.Count) { $script:destSelected = [Math]::Max(0, $script:destItems.Count - 1) }
+    if ($script:destSelected -lt 0) { $script:destSelected = 0 }
+    $script:destScroll = 0
+    $script:destHoverIndex = -1
+}
+
+function Clamp-DestScroll([int]$listHeight) {
+    if ($script:destSelected -lt $script:destScroll) { $script:destScroll = $script:destSelected }
+    if ($script:destSelected -ge ($script:destScroll + $listHeight)) { $script:destScroll = $script:destSelected - $listHeight + 1 }
+    if ($script:destScroll -lt 0) { $script:destScroll = 0 }
+    $maxScroll = [Math]::Max(0, $script:destItems.Count - $listHeight)
+    if ($script:destScroll -gt $maxScroll) { $script:destScroll = $maxScroll }
+}
+
+function Set-DestinationFolder([string]$path) {
+    try {
+        $resolved = (Resolve-Path -LiteralPath $path -ErrorAction Stop).ProviderPath
+        if (-not [IO.Directory]::Exists($resolved)) { throw 'Not a folder.' }
+        $script:destPath = $resolved
+        $script:destDrives = $false
+        $script:destPreviousPath = $null
+        $script:destSelected = 0
+        $script:destScroll = 0
+        $script:statusMsg = 'Choose a destination folder, then select [ Use this folder ].'
+        Refresh-DestItems
+    } catch {
+        $script:statusMsg = "Cannot open folder: $($_.Exception.Message)"
+    }
+}
+
+function Start-DestinationPicker($item, [bool]$move) {
+    $script:destAction = if ($move) { 'move' } else { 'copy' }
+    $script:destItem = $item
+    $script:destPath = $script:currentPath
+    $script:destPreviousPath = $null
+    $script:destDrives = $false
+    $script:destSelected = 0
+    $script:destScroll = 0
+    $script:destHoverIndex = -1
+    $script:destLastInput = ''
+    $script:mode = 'dest'
+    $script:hoverIndex = -1
+    $script:hoverMenuIndex = -1
+    $script:statusMsg = 'Choose a destination folder, then select [ Use this folder ].'
+    Refresh-DestItems
+}
+
+function Use-DestinationFolder {
+    if ($script:destDrives) { $script:statusMsg = 'Open a drive or go back before choosing a folder.'; return }
+    $it = $script:destItem
+    $move = ($script:destAction -eq 'move')
+    $verb = if ($move) { 'Move' } else { 'Copy' }
+    try {
+        $src = [IO.Path]::GetFullPath($it.FullName)
+        $target = Resolve-CopyMovePaths $src $script:destPath $true
+        Invoke-CopyMoveOperation $src $target $move
+        $script:mode = 'browse'
+        if ($move) { $script:statusMsg = "Moved '$($it.Name)' to $target" } else { $script:statusMsg = "Copied '$($it.Name)' to $target" }
+        Refresh-Items
+    } catch {
+        $script:mode = 'dest'
+        $script:statusMsg = "$verb failed: $($_.Exception.Message)"
+        Refresh-DestItems
+    }
+}
+
+function Start-DestinationPathInput {
+    $verbLower = if ($script:destAction -eq 'move') { 'move' } else { 'copy' }
+    Begin-Input "Destination path for $verbLower" $script:destLastInput {
+        param($destText)
+        $text = [string]$destText
+        $script:destLastInput = $text
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            $script:mode = 'dest'
+            $script:statusMsg = 'Destination entry cancelled.'
+            return
+        }
+        $it = $script:destItem
+        $move = ($script:destAction -eq 'move')
+        $verb = if ($move) { 'Move' } else { 'Copy' }
+        try {
+            $src = [IO.Path]::GetFullPath($it.FullName)
+            $target = Resolve-CopyMovePaths $src $text $false
+            Invoke-CopyMoveOperation $src $target $move
+            $script:mode = 'browse'
+            if ($move) { $script:statusMsg = "Moved '$($it.Name)' to $target" } else { $script:statusMsg = "Copied '$($it.Name)' to $target" }
+            Refresh-Items
+        } catch {
+            $script:mode = 'dest'
+            $script:statusMsg = "$verb failed: $($_.Exception.Message)"
+            Refresh-DestItems
+        }
+    } 'dest' 'Destination entry cancelled.'
+}
+
+function Open-DestinationItem {
+    if ($script:destItems.Count -eq 0) { return }
+    if ($script:destSelected -lt 0 -or $script:destSelected -ge $script:destItems.Count) { return }
+    $it = $script:destItems[$script:destSelected]
+    switch ($it.Kind) {
+        'use' { Use-DestinationFolder; return }
+        'type' { Start-DestinationPathInput; return }
+        'drives' {
+            $script:destPreviousPath = $script:destPath
+            $script:destDrives = $true
+            $script:destSelected = 0
+            $script:destScroll = 0
+            $script:statusMsg = 'Select a drive.'
+            Refresh-DestItems
+            return
+        }
+        'parent' { Set-DestinationFolder $it.FullName; return }
+        'drive' { Set-DestinationFolder $it.FullName; return }
+        'dir' { Set-DestinationFolder $it.FullName; return }
+    }
+}
+
+function Go-Up-Destination {
+    if ($script:destDrives) {
+        $returnPath = $script:destPreviousPath
+        $script:destPreviousPath = $null
+        if ($returnPath) {
+            Set-DestinationFolder $returnPath
+        } else {
+            $script:destDrives = $false
+            Refresh-DestItems
+        }
+        return
+    }
+    $parent = Get-ParentPath $script:destPath
+    if ($parent) {
+        Set-DestinationFolder $parent
+    } else {
+        $script:statusMsg = 'Already at drive root. Choose [ Drives ] or [ Type a path... ].'
+    }
 }
 
 function Show-Info($item) {
@@ -507,59 +835,13 @@ function Invoke-MenuAction([string]$action) {
     $item = $script:menuItem
     switch -Regex ($action) {
         '^(Open|Open / Run)$' { $script:mode='browse'; $script:selected = [Array]::IndexOf($script:items, $item); if ($script:selected -lt 0){$script:selected=0}; Open-SelectedItem; return }
-        '^Copy / Move$' {
-            $script:actionItem = $item
-            Begin-Input 'Destination path (prefix m: to move, default copy): ' '' {
-                param($dest)
-                $it = $script:actionItem
-                $script:mode='browse'
-                if (-not $dest -or -not $dest.Trim()) { $script:statusMsg='Cancelled.'; return }
-                $dest = $dest.Trim()
-                if ($dest.Length -ge 2 -and (($dest[0] -eq [char]34 -and $dest[$dest.Length-1] -eq [char]34) -or ($dest[0] -eq [char]39 -and $dest[$dest.Length-1] -eq [char]39))) {
-                    $dest = $dest.Substring(1, $dest.Length - 2).Trim()
-                }
-                $move = $false
-                if ($dest -match '^(?i)m:\s+(.+)$') { $move=$true; $dest=$matches[1].Trim() }
-                elseif ($dest -match '^(?i)m:(?![\\/])(.+)$') { $move=$true; $dest=$matches[1].Trim() }
-                if (-not $dest) { $script:statusMsg='Cancelled.'; return }
-                try {
-                    $dest = [Environment]::ExpandEnvironmentVariables($dest)
-                    if (-not [IO.Path]::IsPathRooted($dest)) { $dest = Join-Path $script:currentPath $dest }
-                    $src = [IO.Path]::GetFullPath($it.FullName)
-                    $d = [IO.Path]::GetFullPath($dest)
-                    if (Test-Path -LiteralPath $d -PathType Container) {
-                        $d = Join-Path $d ([IO.Path]::GetFileName($src))
-                        $d = [IO.Path]::GetFullPath($d)
-                    }
-                    if ($d.TrimEnd('\') -ieq $src.TrimEnd('\')) {
-                        $script:statusMsg='Source and destination are the same.'
-                        return
-                    }
-                    if ([IO.Directory]::Exists($src) -and $d.StartsWith(($src.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-                        $script:statusMsg='Cannot copy or move a folder into itself.'
-                        return
-                    }
-                    $parent = [IO.Path]::GetDirectoryName($d)
-                    if ($parent -and -not [IO.Directory]::Exists($parent)) {
-                        $script:statusMsg="Destination folder does not exist: $parent"
-                        return
-                    }
-                    if ($move) {
-                        $sameVolume = ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($d))
-                        if ([IO.Directory]::Exists($src) -and -not $sameVolume) {
-                            Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
-                            Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction Stop
-                        } else {
-                            Move-Item -LiteralPath $src -Destination $d -Force -ErrorAction Stop
-                        }
-                        $script:statusMsg="Moved to $d"
-                    } else {
-                        Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
-                        $script:statusMsg="Copied to $d"
-                    }
-                    Refresh-Items
-                } catch { $script:statusMsg = "Copy/Move failed: $($_.Exception.Message)" }
-            }; return
+        '^Copy to\.\.\.$' {
+            Start-DestinationPicker $item $false
+            return
+        }
+        '^Move to\.\.\.$' {
+            Start-DestinationPicker $item $true
+            return
         }
         '^Rename$' {
             $script:actionItem = $item
@@ -607,9 +889,19 @@ function Draw-UI {
     $attrMenuSel= 0xE0
 
     # Header
-    $hdr = " FileSail v$($script:appVersion)  |  $($script:currentPath)"
+    $isDest = ($script:mode -eq 'dest') -or (($script:mode -eq 'input') -and ($script:inputCancelMode -eq 'dest'))
+    if ($isDest) {
+        $verb = if ($script:destAction -eq 'move') { 'Move' } else { 'Copy' }
+        $where = if ($script:destDrives) { 'Drives' } else { $script:destPath }
+        $targetName = if ($script:destItem) { [string]$script:destItem.Name } else { '' }
+        $hdr = " FileSail v$($script:appVersion)  |  ${verb}: '$targetName'  ->  $where"
+        $hint = " Arrows/Mouse: select  Enter: open / choose  U: use this folder  Backspace: up  T: type path  Esc: cancel "
+        if ($script:mode -eq 'input') { $hint = " Type a destination path  Enter: confirm  Esc: cancel  Ctrl+V: paste " }
+    } else {
+        $hdr = " FileSail v$($script:appVersion)  |  $($script:currentPath)"
+        $hint = " Arrows/Mouse: navigate  Enter: open folder / file menu  M: actions  Backspace: up  N: new  C: cmd  Esc: exit "
+    }
     $screen.Write(0, 0, $hdr, $attrHeader, $w)
-    $hint = " Arrows/Mouse: navigate  Enter: open folder / file menu  M: actions  Backspace: up  N: new  C: cmd  Esc: exit "
     if ($h -gt 1) { $screen.Write(0, 1, $hint, $attrBar, $w) }
 
     # File list area
@@ -619,7 +911,19 @@ function Draw-UI {
     if ($script:mode -in @('menu','confirm','input','info')) { $menuPaneW = [Math]::Min(44, [Math]::Max(28, [int]($w * 0.38))) }
     $listW = [Math]::Max(1, $w - $menuPaneW)
     $listH = [Math]::Max(1, $h - $listTop - $footerH)
-    Clamp-Scroll $listH
+    if ($isDest) {
+        Clamp-DestScroll $listH
+        $listItems = $script:destItems
+        $listSelected = $script:destSelected
+        $listScroll = $script:destScroll
+        $listHover = $script:destHoverIndex
+    } else {
+        Clamp-Scroll $listH
+        $listItems = $script:items
+        $listSelected = $script:selected
+        $listScroll = $script:scroll
+        $listHover = $script:hoverIndex
+    }
 
     # Column header
     $col = ' {0,-4} {1,-40} {2,12}' -f 'TYPE','NAME','SIZE'
@@ -628,20 +932,31 @@ function Draw-UI {
     $rowStart = $listTop + 1
     $visible = $listH - 1
     for ($i=0; $i -lt $visible; $i++) {
-        $idx = $script:scroll + $i
+        $idx = $listScroll + $i
         $y = $rowStart + $i
-        if ($idx -lt $script:items.Count) {
-            $it = $script:items[$idx]
-            $type = if ($it.IsDir) { '[DIR]' } else { '     ' }
+        if ($idx -lt $listItems.Count) {
+            $it = $listItems[$idx]
+            if ($isDest) {
+                switch ($it.Kind) {
+                    'use' { $type = '[USE]' }
+                    'type' { $type = '[TXT]' }
+                    'parent' { $type = '[UP ]' }
+                    'drives' { $type = '[DRV]' }
+                    'drive' { $type = '[DRV]' }
+                    default { $type = if ($it.IsDir) { '[DIR]' } else { '     ' } }
+                }
+            } else {
+                $type = if ($it.IsDir) { '[DIR]' } else { '     ' }
+            }
             $name = [string]$it.Name
             $maxName = [Math]::Max(10, $listW - 22)
             if ($name.Length -gt $maxName) { $name = $name.Substring(0, [Math]::Max(1,$maxName-1)) + '~' }
             $sizeStr = [string]$it.Size
             $line = ' ' + $type.PadRight(5) + $name.PadRight($maxName) + ' ' + $sizeStr.PadLeft(12)
             $a = $attrNormal
-            if ($it.IsDir) { $a = $attrDir }
-            if ($idx -eq $script:hoverIndex -and $idx -ne $script:selected) { $a = $attrHover }
-            if ($idx -eq $script:selected) { $a = $attrSel }
+            if ($it.IsDir -or ($isDest -and $it.Kind -in @('use','type','drives'))) { $a = $attrDir }
+            if ($idx -eq $listHover -and $idx -ne $listSelected) { $a = $attrHover }
+            if ($idx -eq $listSelected) { $a = $attrSel }
             $screen.Write(0, $y, $line, $a, $listW)
         } else {
             $screen.Write(0, $y, '', $attrNormal, $listW)
@@ -702,8 +1017,19 @@ function Draw-UI {
             }
             $py++
             if ($py -ge $bottomPane) { $py = [Math]::Max($listTop+2, $bottomPane - 3) }
-            $box = '> ' + $script:inputText
-            if ($box.Length -gt $wrapW) { $box = '> ~' + $box.Substring($box.Length - ($wrapW-3)) }
+            $text = [string]$script:inputText
+            $cur = [Math]::Max(0, [Math]::Min([int]$script:inputCursor, $text.Length))
+            $withCaret = $text.Substring(0, $cur) + '|' + $text.Substring($cur)
+            $avail = [Math]::Max(1, $wrapW - 2)
+            if ($withCaret.Length -le $avail) {
+                $shown = $withCaret
+            } else {
+                $start = [Math]::Max(0, $cur - [int]($avail / 2))
+                $maxStart = [Math]::Max(0, $withCaret.Length - $avail)
+                if ($start -gt $maxStart) { $start = $maxStart }
+                $shown = $withCaret.Substring($start, $avail)
+            }
+            $box = '> ' + $shown
             $screen.Write(($px+2), $py, $box.PadRight($wrapW), $attrSel, $innerW)
             $py += 2
             if ($py -lt $bottomPane) { $screen.Write(($px+2), $py, 'Enter=OK  Esc=Cancel', $attrMenu, $innerW) }
@@ -726,7 +1052,12 @@ function Draw-UI {
 
     # Status/footer
     $status = " $($script:statusMsg)"
-    if ($script:items.Count -gt 0 -and $script:selected -ge 0 -and $script:selected -lt $script:items.Count) {
+    if ($isDest) {
+        if ($script:destItems.Count -gt 0 -and $script:destSelected -ge 0 -and $script:destSelected -lt $script:destItems.Count) {
+            $sel = $script:destItems[$script:destSelected]
+            $status = (' ' + $sel.Name + '  |  ' + $script:statusMsg)
+        }
+    } elseif ($script:items.Count -gt 0 -and $script:selected -ge 0 -and $script:selected -lt $script:items.Count) {
         $sel = $script:items[$script:selected]
         $status = (' ' + $sel.Name + '  |  ' + $script:statusMsg)
     }
@@ -749,6 +1080,18 @@ function Get-ListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
     if ($my -lt $rowStart -or $my -ge ($rowStart + $visible)) { return -1 }
     $idx = $script:scroll + ($my - $rowStart)
     if ($idx -ge 0 -and $idx -lt $script:items.Count) { return $idx }
+    return -1
+}
+
+function Get-DestListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
+    $listTop = 2; $footerH = 2
+    $listH = [Math]::Max(1, $h - $listTop - $footerH)
+    $rowStart = $listTop + 1
+    $visible = $listH - 1
+    if ($mx -lt 0 -or $mx -ge $w) { return -1 }
+    if ($my -lt $rowStart -or $my -ge ($rowStart + $visible)) { return -1 }
+    $idx = $script:destScroll + ($my - $rowStart)
+    if ($idx -ge 0 -and $idx -lt $script:destItems.Count) { return $idx }
     return -1
 }
 
@@ -801,20 +1144,54 @@ try {
                 $dirty = $true
                 $vk = [int]$k.wVirtualKeyCode
                 $ch = $k.UnicodeChar
+                $ctrl = ((([int]$k.dwControlKeyState) -band 0x000C) -ne 0)
                 # Ctrl+C behaves like Esc: cancel a prompt or exit from browse mode.
-                if (((([int]$k.dwControlKeyState) -band 0x0008) -ne 0) -and ($vk -eq 67 -or [int]$ch -eq 3)) { $vk = 27; $ch = [char]0 }
+                if ($ctrl -and ($vk -eq 67 -or [int]$ch -eq 3)) { $vk = 27; $ch = [char]0 }
                 if ($script:mode -eq 'input') {
+                    $text = [string]$script:inputText
+                    $cur = [Math]::Max(0, [Math]::Min([int]$script:inputCursor, $text.Length))
                     if ($vk -eq 27) {
-                        $script:mode='browse'; $script:statusMsg='Input cancelled.'
                         $script:inputAction=$null
+                        $script:mode = if ($script:inputCancelMode) { $script:inputCancelMode } else { 'browse' }
+                        $script:statusMsg = if ($script:inputCancelStatus) { $script:inputCancelStatus } else { 'Input cancelled.' }
                     }
                     elseif ($vk -eq 13) {
                         $action=$script:inputAction; $txt=$script:inputText
                         $script:inputAction=$null
                         try { if ($action) { & $action $txt } } catch { $script:mode='browse'; $script:statusMsg = "Action failed: $($_.Exception.Message)" }
                     }
-                    elseif ($vk -eq 8) { if ($script:inputText.Length -gt 0) { $script:inputText = $script:inputText.Substring(0,$script:inputText.Length-1) } }
-                    elseif ($ch -and [int][char]$ch -ge 32) { $script:inputText += $ch }
+                    elseif ($ctrl -and $vk -eq 86) {
+                        try {
+                            $pasted = [string](Get-Clipboard -Raw -ErrorAction Stop)
+                            $pasted = ($pasted -replace "[\r\n\t]+", ' ')
+                            $pasted = $pasted -replace '[\x00-\x1f]', ''
+                            if ($pasted) {
+                                $script:inputText = $text.Substring(0,$cur) + $pasted + $text.Substring($cur)
+                                $script:inputCursor = $cur + $pasted.Length
+                            }
+                        } catch { $script:statusMsg = "Cannot paste from clipboard: $($_.Exception.Message)" }
+                    }
+                    elseif ($vk -eq 8) {
+                        if ($cur -gt 0) {
+                            $script:inputText = $text.Remove($cur - 1, 1)
+                            $script:inputCursor = $cur - 1
+                        }
+                    }
+                    elseif ($vk -eq 46) {
+                        if ($cur -lt $text.Length) {
+                            $script:inputText = $text.Remove($cur, 1)
+                            $script:inputCursor = $cur
+                        }
+                    }
+                    elseif ($vk -eq 37) { if ($cur -gt 0) { $script:inputCursor = $cur - 1 } }
+                    elseif ($vk -eq 39) { if ($cur -lt $text.Length) { $script:inputCursor = $cur + 1 } }
+                    elseif ($vk -eq 36) { $script:inputCursor = 0 }
+                    elseif ($vk -eq 35) { $script:inputCursor = $text.Length }
+                    elseif ($ch -and [int][char]$ch -ge 32) {
+                        $chStr = [string]$ch
+                        $script:inputText = $text.Substring(0,$cur) + $chStr + $text.Substring($cur)
+                        $script:inputCursor = $cur + 1
+                    }
                     continue
                 }
                 if ($script:mode -eq 'info') {
@@ -835,6 +1212,24 @@ try {
                     elseif ($vk -eq 40) { if ($script:menuIndex -lt ($script:menuButtons.Count-1)) { $script:menuIndex++ } }
                     elseif ($vk -eq 27) { $script:mode='browse'; $script:statusMsg='Menu closed.' }
                     elseif ($vk -eq 13) { Invoke-MenuAction $script:menuButtons[$script:menuIndex] }
+                    continue
+                }
+                if ($script:mode -eq 'dest') {
+                    if ($vk -eq 38) { if ($script:destSelected -gt 0) { $script:destSelected-- } }
+                    elseif ($vk -eq 40) { if ($script:destSelected -lt ($script:destItems.Count-1)) { $script:destSelected++ } }
+                    elseif ($vk -eq 33) { $script:destSelected = [Math]::Max(0, $script:destSelected - 10) }
+                    elseif ($vk -eq 34) { $script:destSelected = [Math]::Min([Math]::Max(0,$script:destItems.Count-1), $script:destSelected + 10) }
+                    elseif ($vk -eq 36) { $script:destSelected = 0 }
+                    elseif ($vk -eq 35) { $script:destSelected = [Math]::Max(0,$script:destItems.Count-1) }
+                    elseif ($vk -eq 27) {
+                        $act = if ($script:destAction -eq 'move') { 'Move' } else { 'Copy' }
+                        $script:mode = 'browse'
+                        $script:statusMsg = "$act cancelled."
+                    }
+                    elseif ($vk -eq 13 -or $vk -eq 39) { Open-DestinationItem }
+                    elseif ($vk -eq 8 -or $vk -eq 37) { Go-Up-Destination }
+                    elseif ($ch -eq 'u' -or $ch -eq 'U') { Use-DestinationFolder }
+                    elseif ($ch -eq 't' -or $ch -eq 'T') { Start-DestinationPathInput }
                     continue
                 }
                 # browse mode
@@ -860,16 +1255,20 @@ try {
                 $flags = $m.dwEventFlags
                 $btn = $m.dwButtonState
                 # Hover tracking
-                $newHoverIndex = if ($script:mode -eq 'browse') { Get-ListHit $mx $my $lastW $lastH } else { -1 }
+                $newHoverIndex = -1
+                $newHoverDest = -1
+                if ($script:mode -eq 'browse') { $newHoverIndex = Get-ListHit $mx $my $lastW $lastH }
+                elseif ($script:mode -eq 'dest') { $newHoverDest = Get-DestListHit $mx $my $lastW $lastH }
                 $newHoverMenu = -1
                 if ($script:mode -eq 'menu') {
                     foreach ($hr in $script:uiHitRegions) {
                         if ($hr.Kind -eq 'menu' -and $my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) { $newHoverMenu = $hr.Index }
                     }
                 }
-                if ($newHoverIndex -ne $script:hoverIndex -or $newHoverMenu -ne $script:hoverMenuIndex) {
+                if ($newHoverIndex -ne $script:hoverIndex -or $newHoverMenu -ne $script:hoverMenuIndex -or $newHoverDest -ne $script:destHoverIndex) {
                     $script:hoverIndex = $newHoverIndex
                     $script:hoverMenuIndex = $newHoverMenu
+                    $script:destHoverIndex = $newHoverDest
                     $dirty = $true
                 }
                 # Wheel
@@ -879,6 +1278,9 @@ try {
                     if ($script:mode -eq 'browse') {
                         if ($delta -gt 0) { $script:selected = [Math]::Max(0, $script:selected - 3) }
                         else { $script:selected = [Math]::Min([Math]::Max(0,$script:items.Count-1), $script:selected + 3) }
+                    } elseif ($script:mode -eq 'dest') {
+                        if ($delta -gt 0) { $script:destSelected = [Math]::Max(0, $script:destSelected - 3) }
+                        else { $script:destSelected = [Math]::Min([Math]::Max(0,$script:destItems.Count-1), $script:destSelected + 3) }
                     } elseif ($script:mode -eq 'menu') {
                         if ($delta -gt 0) { $script:menuIndex = [Math]::Max(0, $script:menuIndex - 1) }
                         else { $script:menuIndex = [Math]::Min($script:menuButtons.Count-1, $script:menuIndex + 1) }
@@ -914,6 +1316,13 @@ try {
                             $script:selected = $hit
                             $it = $script:items[$hit]
                             if ($it.IsDir) { Open-SelectedItem } else { Show-ActionMenu $it }
+                        }
+                    }
+                    if (-not $handled -and $script:mode -eq 'dest') {
+                        $hit = Get-DestListHit $mx $my $lastW $lastH
+                        if ($hit -ge 0) {
+                            $script:destSelected = $hit
+                            Open-DestinationItem
                         }
                     }
                 }

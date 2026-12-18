@@ -5,8 +5,24 @@ All notable changes to FileSail are documented in this file.
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
-(for example, `v1.1.4`). The original `1.0.0` release was published under the legacy
+(for example, `v1.1.5`). The original `1.0.0` release was published under the legacy
 tag `FileSail`.
+
+## [1.1.5] - 2026-12-18
+
+### Fixed
+
+- Fixed copy and move into an existing folder of the same name: folders now merge into the destination instead of creating an extra nested folder inside it. Existing files with the same name are replaced, and unrelated destination files are kept.
+- Replaced recursive `Copy-Item`/`Move-Item` calls with explicit file and folder copy/move helpers that handle read-only destination files, hidden items, empty folders, cross-drive moves, and clear errors for symbolic links and directory junctions.
+- Cross-drive file and merged-folder moves now copy first and remove the source only after the copy succeeds; if removal fails, the copy remains and a specific error is reported.
+- Invalid destinations now keep the picker open with an actionable error instead of returning to the browser and losing the operation.
+
+### Changed
+
+- Split the old **Copy / Move** action into separate **Copy to...** and **Move to...** actions, removing the hidden `m:` destination prefix.
+- Added a destination picker that starts in the displayed folder and supports keyboard and mouse folder navigation, a ready-drive list, **[ Use this folder ]**, and **[ Type a path... ]**.
+- Added text input cursor movement (`Left`, `Right`, `Home`, `End`, `Delete`) and `Ctrl+V` clipboard paste, and fixed `Ctrl+C` to work with either Ctrl key.
+- Updated README, website, and release documentation for the new copy/move workflow.
 
 ## [1.1.4] - 2026-12-18
 
@@ -105,6 +121,7 @@ tag `FileSail`.
   support.
 - FileSail logo, website, and documentation.
 
+[1.1.5]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.5
 [1.1.4]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.4
 [1.1.3]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.3
 [1.1.2]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.2
