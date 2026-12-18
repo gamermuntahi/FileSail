@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 # Current version. VERSION next to the app (or one folder up in the repository layout) takes
 # precedence; the embedded fallback below keeps a standalone batch file working.
-$script:appVersion = '1.1.3'
+$script:appVersion = '1.1.4'
 $script:versionFromFile = $false
 $versionDirs = @()
 if ($env:FS_HOME) {

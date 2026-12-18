@@ -1,14 +1,10 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
-using System.Security.Principal;
-using System.Text;
 using System.Windows.Forms;
 using FileSailBuild;
 using FileSailInstaller;
-using Microsoft.Win32;
 
 internal static class Program
 {
@@ -19,18 +15,24 @@ internal static class Program
         "\r\n" +
         "Graphical installer for the FileSail terminal file manager.\r\n" +
         "An internet connection is required for installation. The installer\r\n" +
-        "downloads the latest application files from GitHub:\r\n" +
-        "  https://github.com/gamermuntahi/FileSail (main branch)\r\n" +
+        "downloads the latest published release assets from GitHub:\r\n" +
+        "  https://github.com/gamermuntahi/FileSail/releases/latest\r\n" +
+        "\r\n" +
+        "Every downloaded file (VERSION, filesail.bat, logo.ico) is verified\r\n" +
+        "against the release's SHA-256 checksum manifest before anything is\r\n" +
+        "written. If verification fails, nothing is installed.\r\n" +
         "\r\n" +
         "Run with NO arguments to open the installer window.\r\n" +
         "\r\n" +
         "Silent / scripted options (no window is shown):\r\n" +
         "  FileSailInstaller.exe /install [/dir:\"PATH\"] [/scope:user|machine]\r\n" +
         "                                  [/nopath] [/noshortcut] /silent\r\n" +
-        "  FileSailInstaller.exe /uninstall /silent\r\n" +
+        "  FileSailInstaller.exe /uninstall [/scope:user|machine] [/silent]\r\n" +
         "  FileSailInstaller.exe /help\r\n" +
         "\r\n" +
-        "For all-users installs, right-click the EXE and choose 'Run as administrator'.\r\n" +
+        "The installer runs as the current user and never requests elevation\r\n" +
+        "automatically. For all-users installs, right-click the EXE and choose\r\n" +
+        "'Run as administrator'.\r\n" +
         "A console-only build is also provided as FileSailInstallerCLI.exe.";
 
     [STAThread]
@@ -50,6 +52,7 @@ internal static class Program
         string mode = "";
         string dir = null;
         EnvironmentVariableTarget scope = EnvironmentVariableTarget.User;
+        bool scopeSpecified = false;
         bool addPath = true;
         bool shortcut = true;
         bool silent = false;
@@ -74,7 +77,14 @@ internal static class Program
             else if (low.StartsWith("/scope:"))
             {
                 string s = a.Substring(7).Trim().ToLowerInvariant();
-                scope = (s == "machine") ? EnvironmentVariableTarget.Machine : EnvironmentVariableTarget.User;
+                if (s == "machine") scope = EnvironmentVariableTarget.Machine;
+                else if (s == "user") scope = EnvironmentVariableTarget.User;
+                else
+                {
+                    Console.Error.WriteLine("Invalid scope: " + a + " (use /scope:user or /scope:machine)");
+                    return 1;
+                }
+                scopeSpecified = true;
             }
             else if (low.StartsWith("/dir:") || low.StartsWith("/dir="))
             {
@@ -101,15 +111,25 @@ internal static class Program
         {
             if (mode == "install")
             {
-                if (string.IsNullOrEmpty(dir)) dir = Engine.DefaultDir(Engine.IsAdmin());
+                if (string.IsNullOrEmpty(dir)) dir = Engine.DefaultDir(scope);
                 if (scope == EnvironmentVariableTarget.Machine && !Engine.IsAdmin())
-                    throw new InvalidOperationException("Machine-wide install requires Administrator rights. Right-click the EXE and choose 'Run as administrator', or use /scope:user.");
+                {
+                    throw new InvalidOperationException(
+                        "All-users installation requires Administrator rights. Right-click the EXE and choose 'Run as administrator', or use /scope:user.");
+                }
                 Engine.Install(dir, scope, addPath, shortcut, null);
                 return 0;
             }
             if (mode == "uninstall")
             {
-                Engine.Uninstall(null);
+                string removed = Engine.Uninstall(scopeSpecified ? (EnvironmentVariableTarget?)scope : null, null);
+                if (removed == null)
+                {
+                    if (!silent)
+                        MessageBox.Show("No FileSail installation was found for the requested scope.",
+                            Product + " Installer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return 1;
+                }
                 return 0;
             }
             MessageBox.Show(HelpText, Product + " Installer Help",
@@ -169,15 +189,15 @@ internal class InstallerForm : Form
         header.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
         header.ForeColor = Color.DarkBlue;
         header.Location = new Point(20, 16);
-        header.Size = new Size(500, 30);
+        header.Size = new Size(430, 30);
         this.Controls.Add(header);
 
         Label sub = new Label();
-        sub.Text = "Terminal File Manager - Online Installer (internet required)";
+        sub.Text = "Official GitHub release installer - downloads are SHA-256 verified";
         sub.Font = new Font("Segoe UI", 9F);
         sub.ForeColor = Color.DimGray;
         sub.Location = new Point(20, 46);
-        sub.Size = new Size(500, 20);
+        sub.Size = new Size(430, 20);
         this.Controls.Add(sub);
 
         PictureBox picLogo = new PictureBox();
@@ -224,6 +244,9 @@ internal class InstallerForm : Form
         rbMachine.Location = new Point(15, 90);
         rbMachine.Size = new Size(450, 22);
         gb.Controls.Add(rbMachine);
+
+        rbUser.CheckedChanged += new EventHandler(Scope_CheckedChanged);
+        rbMachine.CheckedChanged += new EventHandler(Scope_CheckedChanged);
 
         lblAdminNote = new Label();
         lblAdminNote.Location = new Point(33, 112);
@@ -296,9 +319,9 @@ internal class InstallerForm : Form
         this.Controls.Add(statusPanel);
 
         lblStatus = new Label();
-        lblStatus.Location = new Point(8, 8);
-        lblStatus.Size = new Size(470, 32);
-        lblStatus.Text = "Internet connection required. Choose options, then click Install.";
+        lblStatus.Location = new Point(8, 6);
+        lblStatus.Size = new Size(470, 36);
+        lblStatus.Text = "Internet required. Files are downloaded from GitHub and verified with SHA-256.";
         lblStatus.Font = new Font("Segoe UI", 9F);
         statusPanel.Controls.Add(lblStatus);
     }
@@ -322,11 +345,27 @@ internal class InstallerForm : Form
         _admin = Engine.IsAdmin();
         rbMachine.Enabled = _admin;
         if (_admin)
-            lblAdminNote.Text = "Administrator rights: YES - all-users install is available.";
+            lblAdminNote.Text = "Administrator rights: YES - all-users install available; current-user install stays recommended.";
         else
             lblAdminNote.Text = "Administrator rights: NO - current-user install only.";
-        txtDir.Text = Engine.DefaultDir(_admin);
-        SetStatus("Internet connection required. Choose options, then click Install.");
+        txtDir.Text = Engine.DefaultDir(EnvironmentVariableTarget.User);
+        SetStatus("Internet required. Files are downloaded from GitHub and verified with SHA-256.");
+    }
+
+    private void Scope_CheckedChanged(object sender, EventArgs e)
+    {
+        RadioButton radio = sender as RadioButton;
+        if (radio == null || !radio.Checked) return;
+        EnvironmentVariableTarget newScope = rbMachine.Checked
+            ? EnvironmentVariableTarget.Machine
+            : EnvironmentVariableTarget.User;
+        EnvironmentVariableTarget oldScope = rbMachine.Checked
+            ? EnvironmentVariableTarget.User
+            : EnvironmentVariableTarget.Machine;
+        string current = txtDir.Text.Trim();
+        string oldDefault = Engine.DefaultDir(oldScope);
+        if (current.Length == 0 || string.Equals(current, oldDefault, StringComparison.OrdinalIgnoreCase))
+            txtDir.Text = Engine.DefaultDir(newScope);
     }
 
     private void btnBrowse_Click(object sender, EventArgs e)
@@ -345,8 +384,10 @@ internal class InstallerForm : Form
     private void btnInstall_Click(object sender, EventArgs e)
     {
         string dir = txtDir.Text.Trim().Trim('"');
-        if (dir.Length == 0) dir = Engine.DefaultDir(_admin);
-        EnvironmentVariableTarget scope = rbMachine.Checked ? EnvironmentVariableTarget.Machine : EnvironmentVariableTarget.User;
+        EnvironmentVariableTarget scope = rbMachine.Checked
+            ? EnvironmentVariableTarget.Machine
+            : EnvironmentVariableTarget.User;
+        if (dir.Length == 0) dir = Engine.DefaultDir(scope);
 
         if (scope == EnvironmentVariableTarget.Machine && !_admin)
         {
@@ -357,16 +398,25 @@ internal class InstallerForm : Form
 
         SetBusy(true);
         progress.Visible = true;
+        SetStatus("Contacting GitHub for the latest verified release...");
         try
         {
             string installedVersion = Engine.Install(dir, scope, chkPath.Checked, chkShortcut.Checked,
                 delegate(string s) { SetStatus(s); });
             txtDir.Text = dir;
-            SetStatus("FileSail " + installedVersion + " installation complete.");
-            if (chkLaunch.Checked) LaunchInstalled(dir);
-            string msg = "FileSail " + installedVersion + " was installed successfully.\n\nFolder: " + dir;
+            SetStatus("FileSail " + installedVersion + " installed with SHA-256 verified files.");
+            string launchWarning = null;
+            if (chkLaunch.Checked)
+            {
+                try { Engine.LaunchInstalled(dir); }
+                catch (Exception ex) { launchWarning = ex.Message; }
+            }
+            string msg = "FileSail " + installedVersion + " was installed successfully.\n\nFolder: " + dir +
+                "\n\nAll downloaded files were verified against the release SHA-256 checksums.";
             if (chkPath.Checked)
                 msg += "\n\nOpen a NEW command prompt and type:\nfilesail";
+            if (!string.IsNullOrEmpty(launchWarning))
+                msg += "\n\nFileSail could not be launched automatically: " + launchWarning;
             MessageBox.Show(this, msg, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -384,7 +434,7 @@ internal class InstallerForm : Form
 
     private void btnUninstall_Click(object sender, EventArgs e)
     {
-        if (MessageBox.Show(this, "Uninstall FileSail from this PC?",
+        if (MessageBox.Show(this, "Uninstall FileSail from this PC?\n\nOnly files whose SHA-256 hashes match the installed release are removed. Unrelated or modified files are left untouched.",
                 Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 
@@ -397,7 +447,7 @@ internal class InstallerForm : Form
             {
                 if (txtDir.Text.Trim().Length == 0 ||
                     string.Equals(txtDir.Text.Trim(), removed, StringComparison.OrdinalIgnoreCase))
-                    txtDir.Text = Engine.DefaultDir(_admin);
+                    txtDir.Text = Engine.DefaultDir(EnvironmentVariableTarget.User);
                 SetStatus("Uninstall complete: " + removed);
                 MessageBox.Show(this, "FileSail was uninstalled from:\n" + removed,
                     Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -432,13 +482,20 @@ internal class InstallerForm : Form
             "3. Leave 'Add to PATH' checked so 'filesail' works anywhere.\n" +
             "4. Optionally create a Desktop shortcut and/or launch after install.\n" +
             "5. Click Install.\n\n" +
-            "INTERNET REQUIRED\n" +
-            "The installer downloads the latest application files from GitHub:\n" +
-            "  https://github.com/gamermuntahi/FileSail (main branch)\n" +
-            "  FileSail/app/filesail.bat\n" +
-            "  FileSail/app/assets/logo.ico\n" +
-            "  FileSail/VERSION\n" +
-            "There is no offline copy; installation fails without a connection.\n\n" +
+            "INTERNET REQUIRED - VERIFIED DOWNLOADS\n" +
+            "The installer downloads the latest published release assets from:\n" +
+            "  https://github.com/gamermuntahi/FileSail/releases/latest\n" +
+            "  SHA256SUMS.txt (checksum manifest)\n" +
+            "  VERSION\n" +
+            "  filesail.bat\n" +
+            "  logo.ico\n" +
+            "Every file is verified against its SHA-256 checksum before writing.\n" +
+            "No offline copy is bundled; installation fails without a connection.\n\n" +
+            "WHAT IS WRITTEN\n" +
+            "  filesail.bat, VERSION, assets\\logo.ico in the install folder\n" +
+            "  Optional PATH entry and Desktop shortcut\n" +
+            "  Settings in HKCU (current user) or HKLM (all users) under Software\\FileSail\n" +
+            "The installer never requests administrator rights automatically.\n\n" +
             "AFTER INSTALL\n" +
             "Open a NEW command prompt and type:  filesail\n\n" +
             "SILENT INSTALL (from Command Prompt)\n" +
@@ -452,15 +509,6 @@ internal class InstallerForm : Form
     private void btnExit_Click(object sender, EventArgs e)
     {
         this.Close();
-    }
-
-    private static void LaunchInstalled(string dir)
-    {
-        string bat = Path.Combine(dir, "filesail.bat");
-        if (!File.Exists(bat)) return;
-        ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/k \"\"" + bat + "\"\"");
-        psi.WorkingDirectory = dir;
-        Process.Start(psi);
     }
 
     private void SetBusy(bool busy)
@@ -489,202 +537,5 @@ internal class InstallerForm : Form
         lblStatus.Text = text;
         try { lblStatus.Refresh(); }
         catch { }
-    }
-}
-
-internal static class Engine
-{
-    private const string Product = "FileSail";
-    private const string ShortName = "FileSail";
-    private const string BatName = "filesail.bat";
-    private const string IconName = "logo.ico";
-    private const string VersionFileName = "VERSION";
-    private const string RegPath = @"Software\FileSail";
-
-    public static bool IsAdmin()
-    {
-        WindowsIdentity id = WindowsIdentity.GetCurrent();
-        WindowsPrincipal principal = new WindowsPrincipal(id);
-        return principal.IsInRole(WindowsBuiltInRole.Administrator);
-    }
-
-    public static string DefaultDir(bool admin)
-    {
-        if (admin)
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ShortName);
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ShortName);
-    }
-
-    public static string Install(string dir, EnvironmentVariableTarget scope, bool addPath, bool shortcut, Action<string> log)
-    {
-        if (string.IsNullOrWhiteSpace(dir)) throw new ArgumentException("Install folder is empty.");
-        dir = Path.GetFullPath(dir);
-
-        Log(log, "FileSail Installer " + BuildInfo.Version);
-        RemotePackage package = OnlinePackage.DownloadLatest(log);
-
-        Log(log, "Installing FileSail " + package.Version + " to: " + dir);
-        Directory.CreateDirectory(dir);
-        string batPath = Path.Combine(dir, BatName);
-        OnlinePackage.WriteFileReplacing(batPath, package.BatchBytes);
-        Log(log, "Batch file written: " + batPath);
-
-        string assetsDir = Path.Combine(dir, "assets");
-        Directory.CreateDirectory(assetsDir);
-        string iconPath = Path.Combine(assetsDir, IconName);
-        OnlinePackage.WriteFileReplacing(iconPath, package.IconBytes);
-        Log(log, "Application icon written: " + iconPath);
-
-        string versionPath = Path.Combine(dir, VersionFileName);
-        OnlinePackage.WriteFileReplacing(versionPath, Encoding.UTF8.GetBytes(package.Version + "\n"));
-        Log(log, "Version file written: " + versionPath);
-
-        if (addPath)
-        {
-            Log(log, "Adding to PATH (" + scope + ")...");
-            AddToPath(dir, scope);
-        }
-        else Log(log, "PATH update skipped.");
-
-        string linkPath = null;
-        if (shortcut)
-        {
-            try
-            {
-                linkPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Product + ".lnk");
-                CreateShortcut(batPath, dir, linkPath, iconPath);
-                Log(log, "Desktop shortcut created.");
-            }
-            catch (Exception ex)
-            {
-                Log(log, "Warning: could not create Desktop shortcut: " + ex.Message);
-                linkPath = null;
-            }
-        }
-        else Log(log, "Desktop shortcut skipped.");
-
-        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegPath))
-        {
-            key.SetValue("InstallDir", dir, RegistryValueKind.String);
-            key.SetValue("Scope", scope.ToString(), RegistryValueKind.String);
-            key.SetValue("BatPath", batPath, RegistryValueKind.String);
-            key.SetValue("Version", package.Version, RegistryValueKind.String);
-            key.SetValue("InstallerVersion", BuildInfo.Version, RegistryValueKind.String);
-            key.SetValue("DownloadSource", OnlinePackage.RepositoryUrl, RegistryValueKind.String);
-            if (linkPath != null) key.SetValue("Shortcut", linkPath, RegistryValueKind.String);
-            else key.DeleteValue("Shortcut", false);
-            if (iconPath != null) key.SetValue("IconPath", iconPath, RegistryValueKind.String);
-            else key.DeleteValue("IconPath", false);
-        }
-
-        Log(log, "Installation complete (FileSail " + package.Version + ").");
-        return package.Version;
-    }
-
-    public static string Uninstall(Action<string> log)
-    {
-        string dir = null;
-        string scopeValue = "User";
-        string linkPath = null;
-
-        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RegPath))
-        {
-            if (key != null)
-            {
-                dir = key.GetValue("InstallDir") as string;
-                scopeValue = key.GetValue("Scope") as string ?? "User";
-                linkPath = key.GetValue("Shortcut") as string;
-            }
-        }
-
-        if (string.IsNullOrEmpty(dir))
-        {
-            Log(log, "No installation was found on this PC.");
-            return null;
-        }
-
-        Log(log, "Uninstalling from: " + dir);
-        EnvironmentVariableTarget scope = EnvironmentVariableTarget.User;
-        if (string.Equals(scopeValue, "Machine", StringComparison.OrdinalIgnoreCase))
-            scope = EnvironmentVariableTarget.Machine;
-
-        RemoveFromPath(dir, scope);
-        RemoveFromPath(dir, EnvironmentVariableTarget.User);
-        Log(log, "PATH entries removed.");
-
-        if (!string.IsNullOrEmpty(linkPath) && File.Exists(linkPath))
-        {
-            try { File.Delete(linkPath); Log(log, "Desktop shortcut removed."); }
-            catch { }
-        }
-
-        string batPath = Path.Combine(dir, BatName);
-        if (Directory.Exists(dir) && File.Exists(batPath))
-        {
-            try { Directory.Delete(dir, true); Log(log, "Install folder removed."); }
-            catch (Exception ex) { Log(log, "Warning: could not remove folder: " + ex.Message); }
-        }
-
-        try { Registry.CurrentUser.DeleteSubKeyTree(RegPath, false); }
-        catch { }
-
-        Log(log, "Uninstall complete.");
-        return dir;
-    }
-
-    private static void Log(Action<string> log, string message)
-    {
-        if (log != null) log(message);
-    }
-
-    private static void AddToPath(string dir, EnvironmentVariableTarget target)
-    {
-        string current = Environment.GetEnvironmentVariable("Path", target) ?? "";
-        string[] parts = current.Split(';');
-        foreach (string part in parts)
-        {
-            if (string.Equals(part.Trim(), dir, StringComparison.OrdinalIgnoreCase)) return;
-        }
-        string separator = (current.Length == 0 || current.EndsWith(";")) ? "" : ";";
-        Environment.SetEnvironmentVariable("Path", current + separator + dir, target);
-    }
-
-    private static void RemoveFromPath(string dir, EnvironmentVariableTarget target)
-    {
-        try
-        {
-            string current = Environment.GetEnvironmentVariable("Path", target) ?? "";
-            string[] parts = current.Split(';');
-            System.Collections.Generic.List<string> kept = new System.Collections.Generic.List<string>();
-            foreach (string part in parts)
-            {
-                if (!string.Equals(part.Trim(), dir, StringComparison.OrdinalIgnoreCase)) kept.Add(part);
-            }
-            string updated = string.Join(";", kept.ToArray());
-            if (!string.Equals(updated, current, StringComparison.Ordinal))
-                Environment.SetEnvironmentVariable("Path", updated, target);
-        }
-        catch (Exception ex)
-        {
-            Log(null, "Warning: could not update " + target + " PATH: " + ex.Message);
-        }
-    }
-
-    private static void CreateShortcut(string batPath, string workDir, string linkPath, string iconPath)
-    {
-        Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-        if (shellType == null) throw new InvalidOperationException("WScript.Shell is unavailable.");
-        object shell = Activator.CreateInstance(shellType);
-        object shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { linkPath });
-        Type shortcutType = shortcut.GetType();
-
-        string cmdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
-        shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { cmdPath });
-        shortcutType.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut, new object[] { "/k \"\"" + batPath + "\"\"" });
-        shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { workDir });
-        shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { Product + " - Terminal File Manager" });
-        if (!string.IsNullOrEmpty(iconPath))
-            shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { iconPath + ",0" });
-        shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
     }
 }

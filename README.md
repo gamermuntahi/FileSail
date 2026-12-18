@@ -95,8 +95,9 @@ Copy/Move proceeds after you enter a destination path. Delete asks for a separat
 
 - A graphical installer (`FileSailInstaller.exe`) with folder selection, current-user or all-users scope, PATH integration, a Desktop shortcut, and an optional launch after installation.
 - A console installer (`FileSailInstallerCLI.exe`) with interactive and scripted modes.
-- Both installers require an internet connection and download the latest `filesail.bat`, `assets\logo.ico`, and `VERSION` from the `main` branch of [the official GitHub repository](https://github.com/gamermuntahi/FileSail) during installation. They do not install a bundled copy.
-- Uninstall support that removes the recorded shortcut, PATH entry, installation folder, and registry settings. Uninstalling does not require an internet connection.
+- Both installers require an internet connection and download `VERSION`, `filesail.bat`, and `logo.ico` from the latest published release of [the official GitHub repository](https://github.com/gamermuntahi/FileSail). Every downloaded file is verified against the release `SHA256SUMS.txt` SHA-256 manifest before anything is written. There is no bundled offline application copy.
+- Installers embed an `asInvoker` manifest and never request administrator rights automatically. Current-user installation is the default; all-users installation requires running the installer explicitly as administrator.
+- Installation is transactional: existing files, PATH, shortcut, and registry changes are rolled back if installation fails. Uninstall removes only SHA-256-verified FileSail files, its own shortcut and PATH entry, and its registry settings; it does not recursively delete folders or unrelated files. Uninstalling does not require an internet connection.
 
 ## Requirements
 
@@ -113,9 +114,9 @@ The launcher runs its embedded script with `-ExecutionPolicy Bypass`. AppLocker,
 ### To use the provided installers
 
 - The same requirements as above.
-- An internet connection during installation. The installer connects to GitHub to download the latest application files; without a connection, installation fails with an error and does not install anything. Uninstalling works offline.
-- Administrator rights only for an all-users installation. A current-user installation does not require administrator rights.
-- The installer executables are not digitally signed, so Windows SmartScreen may display a warning.
+- An internet connection during installation. The installer connects to GitHub to download the latest published release assets (`SHA256SUMS.txt`, `VERSION`, `filesail.bat`, and `logo.ico`); without a connection, valid checksums, or all required release assets, installation fails with an error and does not create or update anything. Uninstalling works offline.
+- Administrator rights only for an all-users installation. A current-user installation does not require administrator rights, and the installer never requests elevation automatically.
+- The installer executables include complete FileSail metadata and an `asInvoker` manifest, but they are not digitally signed, so Windows SmartScreen may still display an unknown-publisher warning. The SHA-256 checksums verify downloads against the release manifest; they are not a replacement for Authenticode code signing.
 
 ## Installation
 
@@ -146,7 +147,7 @@ This option does not modify PATH, create shortcuts, or write registry settings. 
 ### Option 2: Graphical installer
 
 1. Run `FileSail\FileSailInstaller.exe`.
-2. Make sure the computer has an internet connection. The installer downloads the latest application files from GitHub when you install.
+2. Make sure the computer has an internet connection. The installer downloads and SHA-256 verifies the latest published release assets from GitHub when you install.
 3. Choose an installation folder.
 4. Select **Current user** or **All users**. All-users installation requires administrator rights.
 5. Choose whether to add FileSail to PATH, create a Desktop shortcut, and launch FileSail after installation.
@@ -154,18 +155,18 @@ This option does not modify PATH, create shortcuts, or write registry settings. 
 
 The suggested installation folder is:
 
-- `%ProgramFiles%\FileSail` when the installer is running with administrator rights.
-- `%LOCALAPPDATA%\FileSail` otherwise.
+- `%LOCALAPPDATA%\FileSail` for a current-user installation (the default; no administrator rights needed).
+- `%ProgramFiles%\FileSail` for an all-users installation (requires administrator rights).
 
 You can change the folder before installing.
 
-The installer downloads these files from `https://github.com/gamermuntahi/FileSail` (the `main` branch) and writes them to the installation folder:
+The installer downloads these assets from `https://github.com/gamermuntahi/FileSail/releases/latest` (the latest published release) and writes them to the installation folder after verifying each against the release's `SHA256SUMS.txt`:
 
-- `FileSail/app/filesail.bat` → `filesail.bat`
-- `FileSail/app/assets/logo.ico` → `assets\logo.ico`
-- `FileSail/VERSION` → `VERSION`
+- `filesail.bat` release asset `filesail.bat`
+- `logo.ico` release asset `assets\logo.ico`
+- `VERSION` release asset `VERSION`
 
-If the download fails, the installer shows an error and does not create or update the installation.
+The installer also validates the asset host, download size limits, the ICO structure, and that the version in `VERSION` matches the embedded fallback version in `filesail.bat`. If any download fails, an asset is missing, or any SHA-256 checksum does not match, the installer shows an error and does not create or update the installation.
 
 The installed layout is:
 
@@ -177,9 +178,9 @@ The installed layout is:
     └── logo.ico
 ```
 
-Reinstalling downloads the latest files again and overwrites `filesail.bat`, `VERSION`, and `assets\logo.ico`; it does not remove other files already in the folder. Running the installer again is also how you update an existing installation to the latest version.
+Reinstalling downloads the latest verified release files again and atomically overwrites `filesail.bat`, `VERSION`, and `assets\logo.ico` after backing them up; it does not remove other files already in the folder. Running the installer again is also how you update an existing installation to the latest release.
 
-> **Important:** The uninstaller recursively deletes the entire installation folder when `filesail.bat` is present. Install FileSail in a dedicated folder, not in a folder that contains unrelated files. See [Uninstalling safely](#uninstalling-safely).
+The installer does not recursively delete installation folders. Uninstall removes only FileSail files whose SHA-256 hashes match the installed release, leaves modified or unrelated files untouched, and removes folders only when they are empty. See [Uninstalling safely](#uninstalling-safely).
 
 ### Uninstalling
 
@@ -192,14 +193,17 @@ Use one of these methods:
   FileSailInstallerCLI.exe /uninstall
   ```
 
+  For an all-users installation, run it from an elevated prompt or use `/scope:machine`; `/scope:user` selects a current-user installation when both exist.
+
 The uninstaller removes:
 
-- The Desktop shortcut recorded at installation time.
-- The installation folder from PATH.
-- The installation folder, including `filesail.bat`, `VERSION`, and `assets\logo.ico`, if `filesail.bat` is present.
-- The `HKEY_CURRENT_USER\Software\FileSail` registry key.
+- The Desktop shortcut recorded at installation time, if it is still in a Desktop folder.
+- The installation folder from PATH for the recorded scope, and from the user PATH when cleaning up an all-users installation.
+- Only FileSail-owned files (`filesail.bat`, `VERSION`, `assets\logo.ico`) whose SHA-256 hashes match the hashes recorded at installation time, with a conservative content check for installations created by older installers. Modified or unrelated files are skipped.
+- The `assets` and installation folders only when they are empty after those removals.
+- The registry key: `HKEY_CURRENT_USER\Software\FileSail` for a current-user installation, or `HKEY_LOCAL_MACHINE\Software\FileSail` for an all-users installation.
 
-Installation details are stored per Windows user under `HKEY_CURRENT_USER\Software\FileSail`, even for an all-users installation. Run the uninstaller from the same Windows account that installed FileSail. If `filesail.bat` is missing from the folder, the uninstaller does not delete the folder; remove it manually after checking its contents.
+Installation details are stored under the same Windows account for current-user installations and under the machine hive for all-users installations. Run the uninstaller from the same Windows account for a current-user install; an all-users uninstall requires administrator rights. If a file was modified or other files remain in the folder, the uninstaller leaves them in place; remove them manually only after checking their contents.
 
 ### Option 3: Console installer
 
@@ -224,11 +228,13 @@ FileSailInstallerCLI.exe /help
 | `/uninstall` | Uninstall FileSail using the recorded settings. |
 | `/dir:"PATH"` | Install to a specific folder. `/dir=PATH` and `-dir=PATH` are also accepted. |
 | `/scope:user` | Install for the current user. This is the default. |
-| `/scope:machine` | Install for all users. Requires administrator rights. |
+| `/scope:machine` | Install for all users (Program Files, machine registry, Common Desktop shortcut, machine PATH). Requires administrator rights. |
 | `/nopath` | Do not add the installation folder to PATH. `/noppath` is also accepted as an alias. |
 | `/noshortcut` | Do not create the Desktop shortcut. |
 | `/silent` | Suppress normal console output. |
 | `/help` | Show help. `-h` and `/?` are also accepted. |
+
+`/uninstall` also accepts `/scope:user` or `/scope:machine` to choose a specific installation when both exist. When `/scope` is omitted, `/uninstall` uses the current-user installation if present, otherwise an all-users installation.
 
 The graphical `FileSailInstaller.exe` accepts the same command-line options. When arguments are supplied, it runs without showing the main installer window. Help is shown in a message box. Installation errors also appear in a message box unless `/silent` is used. Unknown arguments are rejected with an error; the console installer also prints its help text.
 
@@ -246,8 +252,20 @@ The build script:
 
 1. Reads and validates the version in `FileSail\VERSION` and checks that the fallback version in `filesail.bat` matches.
 2. Regenerates `FileSail\app\assets\logo.ico` and `FileSail\app\assets\logo-mark.png` from `logo.jpeg`.
-3. Generates assembly version metadata for the installers and embeds only the header image into the graphical installer. The application files are not embedded; installers download them from GitHub at install time.
-4. Builds `FileSail\FileSailInstaller.exe` and `FileSail\FileSailInstallerCLI.exe`.
+3. Generates complete assembly metadata (FileSail product/company, descriptions, copyright, file/product version) and compiles both installers with `FileSail\installerBuilder\Installer.manifest`, including the `asInvoker` execution level. Only the header image is embedded as a resource; the application files are downloaded from GitHub at install time.
+4. Builds and verifies the metadata of `FileSail\FileSailInstaller.exe` and `FileSail\FileSailInstallerCLI.exe`.
+5. Optionally Authenticode-signs both installers only if you pass the thumbprint of an existing, trusted code-signing certificate with `-SignThumbprint` and Windows SDK `signtool.exe` is available. The script refuses certificates that are missing a private key, are expired, lack the Code Signing EKU, or do not chain to a trusted root. It never creates or trusts a self-signed certificate. Builds are unsigned by default.
+6. Writes `FileSail\SHA256SUMS.txt` with SHA-256 hashes for `FileSailInstaller.exe`, `FileSailInstallerCLI.exe`, `filesail.bat`, `logo.ico`, and `VERSION`.
+
+Optional signing example, only if you already own a trusted code-signing certificate:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\FileSail\installerBuilder\build_installer.ps1 -SignThumbprint "YOUR_CERTIFICATE_THUMBPRINT"
+```
+
+`-TimestampUrl` can override the default RFC 3161 timestamp URL. A build without a trusted certificate prints `Code signing: skipped` and remains unsigned; that is expected.
+
+When publishing a GitHub release, upload all release assets so the online installer can verify them: `FileSailInstaller.exe`, `FileSailInstallerCLI.exe`, `filesail.bat` (from `FileSail\app\filesail.bat`), `logo.ico` (from `FileSail\app\assets\logo.ico`), `VERSION` (from `FileSail\VERSION`), and `SHA256SUMS.txt` (from `FileSail\SHA256SUMS.txt`). The installer fetches them from `https://github.com/gamermuntahi/FileSail/releases/latest/download/` and fails safely if any required asset or checksum entry is missing or does not match.
 
 To regenerate only the logo assets without rebuilding the installers:
 
@@ -475,9 +493,7 @@ FileSail inherits the permissions of the Windows user running it. It does not el
 
 ### Uninstalling safely
 
-> **Important:** The uninstaller recursively deletes the entire installation folder when `filesail.bat` is present in it. Choose a dedicated installation folder and do not place unrelated files there.
-
-Reinstalling downloads the latest files again and overwrites `filesail.bat`, `VERSION`, and `assets\logo.ico`. It does not clean other files from the folder. The uninstaller also removes the PATH entry and the shortcut recorded at installation time.
+The uninstaller only removes `filesail.bat`, `VERSION`, and `assets\logo.ico` from the recorded installation folder when their SHA-256 hashes match the installed release (with a conservative content check when uninstalling an older registration). Modified files and any unrelated files are left untouched. The `assets` folder and installation folder are removed only when empty, and the recorded shortcut is deleted only when it is still inside a Desktop folder. Reinstalling downloads the latest verified release files again and atomically replaces those three files; it does not clean other files from the folder.
 
 ### Confirmations and encryption
 
@@ -492,7 +508,7 @@ FileSail does not encrypt files and does not store encrypted copies. Use Windows
 - Long operations block the interface and cannot be cancelled.
 - Custom commands can perform arbitrary actions with your account permissions.
 - External drives can be slow, disconnect, or run out of space; verify the destination before starting.
-- The uninstaller deletes the installation folder recursively.
+- The uninstaller only removes FileSail files that match their recorded SHA-256 hashes and removes folders only if they are empty.
 - FileSail does not bypass permissions, BitLocker, or account controls.
 - FileSail is not a data recovery product and cannot recover files that were already deleted or overwritten.
 
@@ -502,7 +518,7 @@ FileSail does not encrypt files and does not store encrypted copies. Use Windows
 
 The FileSail application contains no telemetry, analytics, advertising, account, or networking code. It reads and writes files locally using Windows APIs and does not upload files or contact a FileSail service.
 
-The installer is the only FileSail component that uses the network. It connects to GitHub at `raw.githubusercontent.com` to download the current `filesail.bat`, `assets\logo.ico`, and `VERSION` files from `https://github.com/gamermuntahi/FileSail` (the `main` branch). It sends no files or personal information and contacts no other service.
+The installer is the only FileSail component that uses the network. It connects over HTTPS to GitHub at `github.com` and GitHub release-asset hosts (`*.githubusercontent.com`) to download the latest published release's `SHA256SUMS.txt`, `VERSION`, `filesail.bat`, and `logo.ico` from `https://github.com/gamermuntahi/FileSail/releases/latest`. It verifies every downloaded file against the release SHA-256 manifest and sends no files or personal information to any service. Downloads from other hosts or over plain HTTP are rejected.
 
 If you open a network path or run a command that uses the network, Windows and the programs you launch handle that connection; FileSail itself does not provide a network browser.
 
@@ -514,18 +530,26 @@ If FileSail is terminated abnormally, a `filesail_*.ps1` file may remain in `%TE
 
 ### Installer changes
 
-During installation, the installers download the latest application files from GitHub and write them to the chosen folder, along with the version number:
+During installation, the installer downloads the latest published release assets from GitHub, verifies them against the release `SHA256SUMS.txt`, and writes only these application files to the chosen folder:
 
 - `filesail.bat`, `VERSION`, and `assets\logo.ico` in the installation folder.
-- Optionally, the installation folder in PATH.
-- Optionally, a Desktop shortcut named `FileSail.lnk`.
-- Installation details in `HKEY_CURRENT_USER\Software\FileSail`, including the downloaded application version and installer version.
+- Optionally, the installation folder in PATH (user PATH for a current-user install; machine PATH for an all-users install).
+- Optionally, a Desktop shortcut named `FileSail.lnk` (the current user's Desktop, or the Common Desktop for an all-users install).
+- Installation details under `HKEY_CURRENT_USER\Software\FileSail` for a current-user install or `HKEY_LOCAL_MACHINE\Software\FileSail` for an all-users install, including the downloaded application version, installer version, source URLs, and the SHA-256 hashes of the three installed files.
 
-The installer does not create a Start menu entry, a Windows service, a driver, or a scheduled task. FileSail does not include an automatic background update mechanism; run the installer again to download and install the latest version. Uninstalling does not use the network.
+Installation is transactional: verified files are written to temporary files and atomically moved into place, then re-hashed on disk. If a write, PATH update, shortcut, or registry update fails, the installer rolls back the installation files, PATH, shortcut, and registry settings. The installer embeds an `asInvoker` manifest and never requests elevation automatically. It does not create a Start menu entry, a Windows service, a driver, a scheduled task, or an entry in Apps & Features. FileSail does not include an automatic background update mechanism; run the installer again to download and install the latest release. Uninstalling does not use the network.
 
 ### Code signing and distribution
 
-The provided installer executables are not digitally signed. Windows SmartScreen may warn that the publisher is unknown. If you are not certain that a copy came from the official repository or another trusted source, do not run it. You can also build the installers from the source in this repository.
+The provided installer executables are not Authenticode-signed. They include complete FileSail metadata and an `asInvoker` manifest, download only SHA-256-verified release assets over HTTPS, and avoid recursive folder deletion and automatic elevation. However, Windows SmartScreen may still display an unknown-publisher warning because SmartScreen reputation and publisher identity depend on a trusted code-signing certificate. That cannot be eliminated at zero cost; a self-signed certificate would not be trusted by Windows and is not used. If you are not certain that a copy came from the official repository or another trusted source, do not run it. You can verify a downloaded installer's SHA-256 hash against the hash published on the release page or `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\FileSailInstaller.exe -Algorithm SHA256
+```
+
+You can also build the installers from the source in this repository, and optionally sign them with an existing trusted certificate using `-SignThumbprint` as described in [Building from source](#building-from-source).
+
+Some security products may also scrutinize FileSail because the application is a batch launcher that extracts and runs a PowerShell script with inline C#. The installer does not try to hide that behavior or bypass any Windows protection.
 
 ### Encryption
 
@@ -593,7 +617,7 @@ FileSail uses a small hybrid architecture:
 
 The console icon is loaded from `assets\logo.ico` when that file is present in the `assets` folder beside the batch file. If the file is missing, FileSail continues with the default console icon.
 
-The installers are C# applications. The graphical installer uses Windows Forms; the console installer uses a text menu. Both require an internet connection during installation and download `filesail.bat`, `assets\logo.ico`, and `VERSION` from the `main` branch of `https://github.com/gamermuntahi/FileSail` through `raw.githubusercontent.com`. After validating the downloads, they write the files, optionally update PATH, create a Desktop shortcut through `WScript.Shell`, and record the installation and version in `HKEY_CURRENT_USER\Software\FileSail`. They do not embed or install an offline copy of the application.
+The installers are C# applications. The graphical installer uses Windows Forms; the console installer uses a text menu. Both require an internet connection during installation and download the latest published release assets (`SHA256SUMS.txt`, `VERSION`, `filesail.bat`, and `logo.ico`) from `https://github.com/gamermuntahi/FileSail/releases/latest` over HTTPS, allowing only GitHub and GitHub release-asset hosts. They strictly parse `SHA256SUMS.txt`, download each file with size limits, verify its SHA-256 hash, validate the ICO structure, and cross-check that `VERSION` matches the embedded fallback version in `filesail.bat` before touching the installation folder. Verified files are written atomically, re-hashed on disk, and rolled back on failure. On success they optionally update PATH, create the shortcut with native `IShellLinkW`/`IPersistFile` COM calls, and record the installation, source URLs, and file hashes under `HKEY_CURRENT_USER\Software\FileSail` (current user) or `HKEY_LOCAL_MACHINE\Software\FileSail` (all users). They do not embed or install an offline copy of the application.
 
 ## Versioning
 
@@ -601,10 +625,10 @@ FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINO
 
 - `FileSail/VERSION` is the source-of-truth version number for the current release.
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
-- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.3`). The original `1.0.0` release used the legacy tag `FileSail`.
+- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.4`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.
 - The FileSail application reads `VERSION` from its own folder or the parent repository folder, falling back to a version embedded in `filesail.bat`, and shows it in the console window title and the header bar.
-- The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, and writes the version into the installer assembly metadata.
+- The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, writes complete assembly metadata (including file and product version), and generates `FileSail/SHA256SUMS.txt` for the release assets.
 
 ## Project Structure
 
@@ -623,9 +647,11 @@ filesail/  (repository root)
 │   │   ├── build_installer.ps1
 │   │   ├── Installer.cs
 │   │   ├── InstallerCLI.cs
-│   │   └── InstallerCommon.cs
+│   │   ├── InstallerCommon.cs
+│   │   └── Installer.manifest
 │   ├── FileSailInstaller.exe
 │   ├── FileSailInstallerCLI.exe
+│   ├── SHA256SUMS.txt
 │   └── VERSION
 │
 ├── .gitattributes
@@ -641,12 +667,14 @@ filesail/  (repository root)
 - `FileSail/app/assets/logo.ico` — the multi-size icon used by the installer and the console window.
 - `FileSail/app/assets/logo-mark.png` — the header image embedded in the graphical installer.
 - `FileSail/installerBuilder/build_assets.ps1` — regenerates the icon and header image from `logo.jpeg`.
-- `FileSail/installerBuilder/build_installer.ps1` — builds both installer executables and injects the version.
+- `FileSail/installerBuilder/build_installer.ps1` — builds both installer executables, injects complete metadata and the `asInvoker` manifest, supports optional signing with a trusted existing certificate, validates metadata, and generates `SHA256SUMS.txt`.
 - `FileSail/installerBuilder/Installer.cs` — graphical installer source.
 - `FileSail/installerBuilder/InstallerCLI.cs` — console installer source.
-- `FileSail/installerBuilder/InstallerCommon.cs` — shared online download, validation, and file replacement code.
+- `FileSail/installerBuilder/InstallerCommon.cs` — shared online download, SHA-256 verification, transactional install, safe uninstall, PATH, registry, and shortcut code.
+- `FileSail/installerBuilder/Installer.manifest` — Windows application manifest (`asInvoker`, supported Windows versions, DPI awareness, Common Controls v6).
 - `FileSail/FileSailInstaller.exe` — graphical installer.
 - `FileSail/FileSailInstallerCLI.exe` — console installer.
+- `FileSail/SHA256SUMS.txt` — SHA-256 checksums for all release assets; downloaded by the installer to authenticate app files.
 - `CHANGELOG.md` — release history for every assigned version.
 
 ## Limitations
@@ -678,11 +706,12 @@ filesail/  (repository root)
 - This documentation was verified on Windows 10 22H2 (64-bit). Windows 11, older Windows versions, and 32-bit Windows were not tested.
 - The launcher uses Windows PowerShell 5.1. PowerShell 7 is not used even if it is installed.
 - FileSail has not been tested in Windows Recovery Environment or WinPE.
-- The installer executables are not code-signed.
-- Installation requires an internet connection and downloads the application files from GitHub. Uninstalling works offline.
-- The installer records settings under `HKEY_CURRENT_USER`, so uninstalling requires the same Windows account.
-- The installer creates a Desktop shortcut but no Start menu entry.
-- There is no automatic background update mechanism; rerun the installer to update. The installer always downloads the current files from the repository's `main` branch, so a GitHub outage or network block prevents installation.
+- The installer executables are not Authenticode code-signed, so SmartScreen may still warn about an unknown publisher even though the executables have complete metadata and an `asInvoker` manifest.
+- Installation requires an internet connection and downloads SHA-256-verified release assets from GitHub; uninstalling works offline. If the latest release is missing required assets or the checksums do not match, installation fails safely without changing the installation.
+- The installer records current-user settings under `HKEY_CURRENT_USER\Software\FileSail` and all-users settings under `HKEY_LOCAL_MACHINE\Software\FileSail`, so uninstalling requires the same Windows account (current user) or administrator rights (all users).
+- The installer creates a Desktop shortcut for the current user or a Common Desktop shortcut for all users, but no Start menu entry and no Apps & Features entry; uninstall with the installer or console installer.
+- The installer never requests elevation automatically; all-users installation requires starting it with **Run as administrator**.
+- There is no automatic background update mechanism; rerun the installer to update from the latest published GitHub release.
 
 ## Troubleshooting
 
@@ -690,9 +719,10 @@ filesail/  (repository root)
 |---|---|
 | `filesail` is not recognized | PATH integration was not selected during installation, or the current Command Prompt was opened before PATH changed. Open a new Command Prompt, or run `filesail.bat` by its full path. |
 | FileSail closes immediately | Run it from a Command Prompt so you can see the error. Make sure `powershell.exe` is available and that antivirus or AppLocker is not blocking the script. |
-| Windows SmartScreen blocks the installer | The executables are not digitally signed. If you trust the source, use **More info > Run anyway**. Do not disable system-wide security features just to run an unknown copy. |
+| Windows SmartScreen blocks the installer | The executables are not digitally signed. Improved metadata and the `asInvoker` manifest fix genuine warning causes, but SmartScreen reputation still requires a trusted code-signing certificate. Verify the SHA-256 against the release page or `SHA256SUMS.txt`. If you trust the source and hash, use **More info > Run anyway**. Do not disable system-wide security features just to run an unknown copy. |
 | The installer will not start | Confirm that .NET Framework 4.0 or later is available. Check whether antivirus or application-control policy is blocking the executable. |
-| Install fails with a network error | An internet connection is required to install FileSail. Check the connection, proxy, or firewall. The installer must reach `raw.githubusercontent.com` to download the latest files from `https://github.com/gamermuntahi/FileSail`; nothing is installed when the download fails. |
+| Install fails with a network error | An internet connection is required to install FileSail. Check the connection, proxy, or firewall. The installer must reach `github.com` and GitHub release-asset hosts (`*.githubusercontent.com`) to download the latest release's `SHA256SUMS.txt`, `VERSION`, `filesail.bat`, and `logo.ico` from `https://github.com/gamermuntahi/FileSail/releases/latest`; nothing is installed when a download fails. If the error says the latest release does not contain an asset, the release is missing a required upload. |
+| Install fails with a SHA-256 or release consistency error | A downloaded file did not match the release `SHA256SUMS.txt`, or `VERSION` and `filesail.bat` reported different versions. Installation is cancelled before any files are written. Check for a proxy or network interference, confirm the release assets on GitHub, and do not bypass verification. |
 | "Cannot open file" | The file may have no associated application, may be blocked by permissions, or may be in use. Try opening it from Windows Explorer or Command Prompt to confirm the cause. |
 | Copy or move fails | Check the destination path, drive letter, free space, and permissions. Relative paths resolve against the displayed folder, and the destination's parent folder must already exist. Moving a directory across drives copies it and then deletes the original; prefer copying and verifying manually for important data. |
 | Delete fails | The file may be in use or protected by permissions. Close the program using it and check the file's security settings. |
@@ -700,8 +730,8 @@ filesail/  (repository root)
 | The FileSail icon is missing | Keep `assets\logo.ico` in the `assets` folder beside `filesail.bat`, or reinstall FileSail so the installer downloads the icon. |
 | The console display is truncated | Enlarge the console window. Very narrow windows truncate long paths and file names. |
 | All-users installation is unavailable | Start the installer with **Run as administrator**, or use the current-user option. |
-| Uninstall says no installation was found | The registry entry is per Windows user. Run the uninstaller from the account that installed FileSail. |
-| Uninstall left the installation folder | The uninstaller only deletes the folder when `filesail.bat` is present. Check the folder contents and remove it manually if appropriate. |
+| Uninstall says no installation was found | Current-user registration is per Windows user under `HKCU\Software\FileSail`; run the uninstaller from the account that installed FileSail. For an all-users install, run as administrator with `/scope:machine`. |
+| Uninstall left the installation folder | The uninstaller preserves modified or unrelated files and only removes empty folders. Check the remaining files and delete them manually only if appropriate. |
 | Temporary scripts remain in `%TEMP%` | FileSail was probably terminated abnormally. After closing FileSail, delete the leftover `filesail_*.ps1` files. |
 
 ## License

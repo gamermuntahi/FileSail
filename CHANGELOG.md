@@ -5,8 +5,23 @@ All notable changes to FileSail are documented in this file.
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
-(for example, `v1.1.3`). The original `1.0.0` release was published under the legacy
+(for example, `v1.1.4`). The original `1.0.0` release was published under the legacy
 tag `FileSail`.
+
+## [1.1.4] - 2026-12-18
+
+### Security and installer improvements
+
+- Installers now download `VERSION`, `filesail.bat`, and `logo.ico` from the latest published GitHub release (`releases/latest`) and verify every file against the release `SHA256SUMS.txt` before writing anything. Releases no longer install directly from the mutable `main` branch.
+- Added strict checksum-manifest parsing, HTTPS and GitHub host validation, download size limits, ICO validation, and a cross-check that `VERSION` matches the embedded version in `filesail.bat`. Any mismatch or missing asset cancels installation with no files written.
+- Added an `asInvoker` application manifest to both installers, so Windows does not auto-elevate them. All-users installs still require the user to explicitly choose **Run as administrator**.
+- Added complete executable metadata: FileSail product and company names, file description, copyright, file version, product version, and original filename, generated from `FileSail/VERSION`.
+- Replaced `WScript.Shell` shortcut creation with native `IShellLinkW`/`IPersistFile` COM calls.
+- Added transactional installation with atomic file replacement, post-write SHA-256 verification, and rollback of files, PATH, shortcut, and registry on failure.
+- Hardened uninstallation: it removes only FileSail-owned files whose SHA-256 hashes match the installed release, never recursively deletes folders, preserves modified or unrelated files, and removes folders only when empty.
+- Current-user installation is the default (`%LOCALAPPDATA%\FileSail`); all-users installation uses `%ProgramFiles%\FileSail`, stores settings under `HKLM\Software\FileSail`, and creates its shortcut on the Common Desktop. User installations keep settings under `HKCU\Software\FileSail`.
+- Build script generates `FileSail/SHA256SUMS.txt` for all release assets and supports optional Authenticode signing with `-SignThumbprint` only when an existing trusted code-signing certificate and Windows SDK `signtool.exe` are available. Default builds remain unsigned and never create or trust self-signed certificates.
+- Updated documentation and website for the verified release installer. SmartScreen may still warn about unsigned installers until a trusted code-signing certificate is used.
 
 ## [1.1.3] - 2026-12-18
 
@@ -90,6 +105,7 @@ tag `FileSail`.
   support.
 - FileSail logo, website, and documentation.
 
+[1.1.4]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.4
 [1.1.3]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.3
 [1.1.2]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.2
 [1.1.0]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.0
