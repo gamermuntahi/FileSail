@@ -42,7 +42,7 @@ The application opens in the folder where it was launched. It does not have an a
 | An interactive terminal file manager | A backup, synchronization, or version-control tool |
 | A portable batch-file application | A bootable recovery environment or a WinPE replacement |
 | A local tool that runs with your Windows account permissions | A way to bypass permissions, BitLocker, or account controls |
-| A file manager with a basic password gate for some actions | An encrypted vault or a security boundary |
+| A file manager with confirmation before permanent deletion | An encrypted vault or a security boundary |
 
 ## Features
 
@@ -51,6 +51,7 @@ The application opens in the folder where it was launched. It does not have an a
 - A console-based text user interface with a header, file list, hint bar, and status bar.
 - The current version is shown next to the FileSail name in the console window title and the top header bar.
 - Keyboard and mouse navigation.
+- When you are in browse mode, pressing `Enter` on a folder opens it. Pressing `Enter` on a file opens its action menu.
 - A highlighted selection and an interactive action menu.
 - Redrawing when the console size changes.
 - A scrolling file list that follows the current selection.
@@ -69,7 +70,7 @@ The application opens in the folder where it was launched. It does not have an a
 
 ### Action menu
 
-Select an item and press `M` (or click a file) to open the action menu. The available actions depend on the selected item:
+Select an item and press `M`, press `Enter` on a file, or click a file to open the action menu. The available actions depend on the selected item:
 
 - Open / Run
 - Copy / Move
@@ -86,11 +87,9 @@ The `..` parent entry only offers **Open**.
 - Open a new Command Prompt (`cmd.exe`) in the folder currently shown by FileSail.
 - Run a custom command in a new Command Prompt window with that folder as its working directory.
 
-### Password-gated actions
+### Delete confirmation
 
-Copy/Move and Delete require a password before the operation continues. Deletion also requires a separate confirmation.
-
-> **Important:** The password is a basic application-level safeguard, not a security boundary. It is hardcoded in the source, is not encrypted, and must not be relied on to protect sensitive files. See [Password limitations](#password-limitations).
+Copy/Move proceeds after you enter a destination path. Delete asks for a separate confirmation before the item is permanently removed.
 
 ### Installer
 
@@ -299,7 +298,7 @@ The screen contains:
 |---|---|
 | `Up Arrow` | Move the selection up. |
 | `Down Arrow` | Move the selection down. |
-| `Enter` | Open the selected folder or file. |
+| `Enter` | Open the selected folder, or open the action menu for the selected file. |
 | `Backspace` | Go to the parent folder. |
 | `M` | Open the action menu for the selected item. |
 | `N` | Create a new file or folder. |
@@ -348,7 +347,7 @@ Most operations are available from the action menu. Select an item, press `M`, a
 
 | Operation | How to access it | Result |
 |---|---|---|
-| Open / Run | `Enter`, or **Open / Run** in the menu | Opens a folder, or opens a file with its Windows file association. |
+| Open / Run | **Open / Run** in the menu, or `Enter` on a folder | Opens a folder, or opens a file with its Windows file association. |
 | Copy | **Copy / Move** in the menu | Copies the item to a destination path. |
 | Move | **Copy / Move** with an `m:` destination prefix | Moves the item to a destination path. |
 | Rename | **Rename** in the menu | Renames the item in its current folder. |
@@ -361,8 +360,7 @@ Most operations are available from the action menu. Select an item, press `M`, a
 
 1. Select the item and press `M`.
 2. Choose **Copy / Move**.
-3. Enter the password.
-4. Enter a destination path. Press `Enter` to continue, or `Esc` to cancel.
+3. Enter a destination path. Press `Enter` to continue, or `Esc` to cancel.
 
 Destination behavior:
 
@@ -386,8 +384,7 @@ The interface does not display transfer progress and cannot cancel a copy or mov
 
 1. Select the item and press `M`.
 2. Choose **Delete**.
-3. Enter the password.
-4. Choose **Yes** to confirm, or **No** to cancel.
+3. Choose **Yes** to confirm, or **No** to cancel.
 
 Deletion is permanent. FileSail does not use the Recycle Bin, does not keep an undo history, and deletes folders and their contents recursively. Read-only attributes are forced, but files that are in use or protected by permissions may still fail to delete.
 
@@ -399,7 +396,7 @@ Deletion is permanent. FileSail does not use the Recycle Bin, does not keep an u
 2. Choose **Rename**.
 3. Enter the new name and press `Enter`, or press `Esc` to cancel.
 
-Rename does not require a password. The new name must not already exist in the folder and cannot contain path separators or invalid Windows filename characters.
+The new name must not already exist in the folder and cannot contain path separators or invalid Windows filename characters.
 
 ### Create a file or folder
 
@@ -413,7 +410,7 @@ Press `N`, or choose **Create New File / Folder** from the action menu. The inpu
 | `d:Projects` or `d=Projects` | Creates a folder named `Projects`. |
 | `folder Projects` or `dir Projects` | Creates a folder named `Projects`. |
 
-The default is a file. The new item is created in the folder currently shown by FileSail. Names must be a single item name without path separators or invalid Windows filename characters. Creation fails if an item with that name already exists. Creating an item does not require a password.
+The default is a file. The new item is created in the folder currently shown by FileSail. Names must be a single item name without path separators or invalid Windows filename characters. Creation fails if an item with that name already exists.
 
 ### Properties / Info
 
@@ -437,7 +434,7 @@ Press `C` to open the command input:
 - Leave the input empty and press `Enter` to open a new Command Prompt in the folder currently shown by FileSail.
 - Enter a command and press `Enter` to run `cmd.exe /k <command>` in a new Command Prompt window with the current folder as its working directory.
 
-The new window stays open so you can read the output. FileSail does not capture or display that output itself. Custom commands run with your Windows account permissions and are **not** password-protected; they can perform any action that you can perform in Command Prompt, including deleting files. Do not run commands you do not understand.
+The new window stays open so you can read the output. FileSail does not capture or display that output itself. Custom commands run with your Windows account permissions; they can perform any action that you can perform in Command Prompt, including deleting files. Do not run commands you do not understand.
 
 ## Safety and Data Protection
 
@@ -482,18 +479,11 @@ FileSail inherits the permissions of the Windows user running it. It does not el
 
 Reinstalling downloads the latest files again and overwrites `filesail.bat`, `VERSION`, and `assets\logo.ico`. It does not clean other files from the folder. The uninstaller also removes the PATH entry and the shortcut recorded at installation time.
 
-### Password limitations
+### Confirmations and encryption
 
-Copy/Move and Delete require a password. That password:
+Copy/Move and Rename proceed as soon as you submit the destination or new name. Delete asks for confirmation, but there is no Recycle Bin or undo. FileSail has no password prompt or access-control system.
 
-- Is hardcoded in `filesail.bat` (the `$script:safeModePassword` value).
-- Is case-sensitive.
-- Is masked as you type; the input field shows asterisks instead of the entered characters.
-- Is not encrypted and is not stored as a password hash.
-
-The password is an accidental-action deterrent, not a security control. Anyone with access to the source files can learn it. Rename, Create, and custom commands are not password-protected.
-
-FileSail does not encrypt files. Do not use its password gate to protect sensitive data from other users. Use Windows permissions, BitLocker, or an encrypted container for that purpose.
+FileSail does not encrypt files and does not store encrypted copies. Use Windows permissions, BitLocker, or an encrypted container to protect sensitive data from other users.
 
 ### Important safety notes
 
@@ -537,9 +527,9 @@ The installer does not create a Start menu entry, a Windows service, a driver, o
 
 The provided installer executables are not digitally signed. Windows SmartScreen may warn that the publisher is unknown. If you are not certain that a copy came from the official repository or another trusted source, do not run it. You can also build the installers from the source in this repository.
 
-### Password and encryption
+### Encryption
 
-FileSail's password gate is described in [Password limitations](#password-limitations). It is not encryption, and it is not a substitute for Windows access controls. The application does not encrypt files or store encrypted copies.
+FileSail does not have a password prompt, does not encrypt files, and is not a substitute for Windows access controls. It does not store encrypted copies.
 
 ## Using FileSail During Windows Problems
 
@@ -575,7 +565,7 @@ FileSail does not bypass BitLocker, NTFS permissions, account protections, or lo
 3. Run FileSail from its folder. If it is installed and on PATH, run `filesail`. Otherwise, run the full path to `filesail.bat`. If you are using a USB drive, check its drive letter first.
 4. Navigate to the files you need. Copy rather than move whenever possible.
 5. Connect the destination drive and note its drive letter.
-6. Select an item, press `M`, choose **Copy / Move**, enter the password, and provide an absolute destination path such as `E:\Rescue`.
+6. Select an item, press `M`, choose **Copy / Move**, and provide an absolute destination path such as `E:\Rescue`.
 7. Wait for the operation to finish. There is no progress bar; do not close the window or remove the drive while files are being written.
 8. Verify the copied files by opening them or comparing their sizes. Only then consider removing the originals; keeping the originals until the data is secured is safer.
 9. If a file cannot be copied because it is locked or protected, close the program using it or use an appropriate offline recovery tool.
@@ -611,7 +601,7 @@ FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINO
 
 - `FileSail/VERSION` is the source-of-truth version number for the current release.
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
-- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.2`). The original `1.0.0` release used the legacy tag `FileSail`.
+- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.3`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.
 - The FileSail application reads `VERSION` from its own folder or the parent repository folder, falling back to a version embedded in `filesail.bat`, and shows it in the console window title and the header bar.
 - The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, and writes the version into the installer assembly metadata.
@@ -678,11 +668,10 @@ filesail/  (repository root)
 
 ### Security
 
-- The password gate is hardcoded and is not a security boundary.
-- Password input is masked with asterisks, but the password is still stored in plain text in the source and is not encryption.
-- FileSail does not encrypt files or store encrypted copies.
+- FileSail has no password prompt and does not encrypt files or store encrypted copies.
+- Copy/Move, Rename, and Create run immediately once you submit the input; only Delete asks for confirmation.
 - FileSail does not elevate privileges, bypass permissions, bypass BitLocker, or recover deleted data.
-- Custom commands are not password-protected and run with your account permissions.
+- Custom commands run with your account permissions.
 
 ### Platform and installer
 
@@ -710,7 +699,6 @@ filesail/  (repository root)
 | A long operation appears frozen | FileSail performs the operation synchronously and does not draw progress. Wait for it to finish instead of closing the window. |
 | The FileSail icon is missing | Keep `assets\logo.ico` in the `assets` folder beside `filesail.bat`, or reinstall FileSail so the installer downloads the icon. |
 | The console display is truncated | Enlarge the console window. Very narrow windows truncate long paths and file names. |
-| The password is rejected | The password is case-sensitive. Check the current value in `filesail.bat`. |
 | All-users installation is unavailable | Start the installer with **Run as administrator**, or use the current-user option. |
 | Uninstall says no installation was found | The registry entry is per Windows user. Run the uninstaller from the account that installed FileSail. |
 | Uninstall left the installation folder | The uninstaller only deletes the folder when `filesail.bat` is present. Check the folder contents and remove it manually if appropriate. |

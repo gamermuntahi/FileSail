@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 # Current version. VERSION next to the app (or one folder up in the repository layout) takes
 # precedence; the embedded fallback below keeps a standalone batch file working.
-$script:appVersion = '1.1.2'
+$script:appVersion = '1.1.3'
 $script:versionFromFile = $false
 $versionDirs = @()
 if ($env:FS_HOME) {
@@ -354,7 +354,7 @@ $script:currentPath = (Get-Location).ProviderPath
 $script:items = @()
 $script:selected = 0
 $script:scroll = 0
-$script:statusMsg = 'Ready. Arrows/Mouse navigate, Enter=open, M=actions, Backspace=up, N=new, C=command, Esc=exit.'
+$script:statusMsg = 'Ready. Arrows/Mouse navigate, Enter=open folder / file menu, M=actions, Backspace=up, N=new, C=command, Esc=exit.'
 $script:mode = 'browse' # browse | menu | input | confirm | info
 $script:menuIndex = 0
 $script:menuButtons = @()
@@ -362,14 +362,12 @@ $script:menuItem = $null
 $script:inputPrompt = ''
 $script:inputText = ''
 $script:inputAction = $null
-$script:inputMasked = $false
 $script:confirmPrompt = ''
 $script:confirmButtons = @('Yes','No')
 $script:confirmIndex = 1
 $script:confirmAction = $null
 $script:infoLines = @()
 $script:actionItem = $null
-$script:pendingPasswordAction = $null
 
 function Refresh-Items {
     $script:items = Get-DirectoryItems $script:currentPath
@@ -403,8 +401,6 @@ function Open-SelectedItem {
     }
 }
 
-$script:safeModePassword = 'abc123'
-
 function Show-ActionMenu($item) {
     $script:mode = 'menu'
     $script:menuItem = $item
@@ -416,28 +412,11 @@ function Show-ActionMenu($item) {
     else { $script:menuButtons = @('Open / Run','Copy / Move','Rename','Delete','Properties / Info','Create New File / Folder','Cancel') }
 }
 
-function Require-Password([string]$reason, [scriptblock]$onSuccess) {
-    $script:pendingPasswordAction = $onSuccess
-    Begin-Input -prompt ("Enter password to $reason" + ': ') -default '' -masked $true -action {
-        param($pw)
-        if ($pw -ceq $script:safeModePassword) {
-            $cb = $script:pendingPasswordAction
-            $script:pendingPasswordAction = $null
-            if ($cb) { & $cb }
-        } else {
-            $script:pendingPasswordAction = $null
-            $script:mode = 'browse'
-            $script:statusMsg = 'Incorrect password. Action cancelled.'
-        }
-    }
-}
-
-function Begin-Input([string]$prompt, [string]$default, [scriptblock]$action, [bool]$masked = $false) {
+function Begin-Input([string]$prompt, [string]$default, [scriptblock]$action) {
     $script:mode = 'input'
     $script:inputPrompt = $prompt
     $script:inputText = $default
     $script:inputAction = $action
-    $script:inputMasked = $masked
     $script:hoverIndex = -1
     $script:hoverMenuIndex = -1
 }
@@ -530,58 +509,56 @@ function Invoke-MenuAction([string]$action) {
         '^(Open|Open / Run)$' { $script:mode='browse'; $script:selected = [Array]::IndexOf($script:items, $item); if ($script:selected -lt 0){$script:selected=0}; Open-SelectedItem; return }
         '^Copy / Move$' {
             $script:actionItem = $item
-            Require-Password 'copy/move' {
-                Begin-Input 'Destination path (prefix m: to move, default copy): ' '' {
-                    param($dest)
-                    $it = $script:actionItem
-                    $script:mode='browse'
-                    if (-not $dest -or -not $dest.Trim()) { $script:statusMsg='Cancelled.'; return }
-                    $dest = $dest.Trim()
-                    if ($dest.Length -ge 2 -and (($dest[0] -eq [char]34 -and $dest[$dest.Length-1] -eq [char]34) -or ($dest[0] -eq [char]39 -and $dest[$dest.Length-1] -eq [char]39))) {
-                        $dest = $dest.Substring(1, $dest.Length - 2).Trim()
-                    }
-                    $move = $false
-                    if ($dest -match '^(?i)m:\s+(.+)$') { $move=$true; $dest=$matches[1].Trim() }
-                    elseif ($dest -match '^(?i)m:(?![\\/])(.+)$') { $move=$true; $dest=$matches[1].Trim() }
-                    if (-not $dest) { $script:statusMsg='Cancelled.'; return }
-                    try {
-                        $dest = [Environment]::ExpandEnvironmentVariables($dest)
-                        if (-not [IO.Path]::IsPathRooted($dest)) { $dest = Join-Path $script:currentPath $dest }
-                        $src = [IO.Path]::GetFullPath($it.FullName)
-                        $d = [IO.Path]::GetFullPath($dest)
-                        if (Test-Path -LiteralPath $d -PathType Container) {
-                            $d = Join-Path $d ([IO.Path]::GetFileName($src))
-                            $d = [IO.Path]::GetFullPath($d)
-                        }
-                        if ($d.TrimEnd('\') -ieq $src.TrimEnd('\')) {
-                            $script:statusMsg='Source and destination are the same.'
-                            return
-                        }
-                        if ([IO.Directory]::Exists($src) -and $d.StartsWith(($src.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
-                            $script:statusMsg='Cannot copy or move a folder into itself.'
-                            return
-                        }
-                        $parent = [IO.Path]::GetDirectoryName($d)
-                        if ($parent -and -not [IO.Directory]::Exists($parent)) {
-                            $script:statusMsg="Destination folder does not exist: $parent"
-                            return
-                        }
-                        if ($move) {
-                            $sameVolume = ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($d))
-                            if ([IO.Directory]::Exists($src) -and -not $sameVolume) {
-                                Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
-                                Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction Stop
-                            } else {
-                                Move-Item -LiteralPath $src -Destination $d -Force -ErrorAction Stop
-                            }
-                            $script:statusMsg="Moved to $d"
-                        } else {
-                            Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
-                            $script:statusMsg="Copied to $d"
-                        }
-                        Refresh-Items
-                    } catch { $script:statusMsg = "Copy/Move failed: $($_.Exception.Message)" }
+            Begin-Input 'Destination path (prefix m: to move, default copy): ' '' {
+                param($dest)
+                $it = $script:actionItem
+                $script:mode='browse'
+                if (-not $dest -or -not $dest.Trim()) { $script:statusMsg='Cancelled.'; return }
+                $dest = $dest.Trim()
+                if ($dest.Length -ge 2 -and (($dest[0] -eq [char]34 -and $dest[$dest.Length-1] -eq [char]34) -or ($dest[0] -eq [char]39 -and $dest[$dest.Length-1] -eq [char]39))) {
+                    $dest = $dest.Substring(1, $dest.Length - 2).Trim()
                 }
+                $move = $false
+                if ($dest -match '^(?i)m:\s+(.+)$') { $move=$true; $dest=$matches[1].Trim() }
+                elseif ($dest -match '^(?i)m:(?![\\/])(.+)$') { $move=$true; $dest=$matches[1].Trim() }
+                if (-not $dest) { $script:statusMsg='Cancelled.'; return }
+                try {
+                    $dest = [Environment]::ExpandEnvironmentVariables($dest)
+                    if (-not [IO.Path]::IsPathRooted($dest)) { $dest = Join-Path $script:currentPath $dest }
+                    $src = [IO.Path]::GetFullPath($it.FullName)
+                    $d = [IO.Path]::GetFullPath($dest)
+                    if (Test-Path -LiteralPath $d -PathType Container) {
+                        $d = Join-Path $d ([IO.Path]::GetFileName($src))
+                        $d = [IO.Path]::GetFullPath($d)
+                    }
+                    if ($d.TrimEnd('\') -ieq $src.TrimEnd('\')) {
+                        $script:statusMsg='Source and destination are the same.'
+                        return
+                    }
+                    if ([IO.Directory]::Exists($src) -and $d.StartsWith(($src.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+                        $script:statusMsg='Cannot copy or move a folder into itself.'
+                        return
+                    }
+                    $parent = [IO.Path]::GetDirectoryName($d)
+                    if ($parent -and -not [IO.Directory]::Exists($parent)) {
+                        $script:statusMsg="Destination folder does not exist: $parent"
+                        return
+                    }
+                    if ($move) {
+                        $sameVolume = ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($d))
+                        if ([IO.Directory]::Exists($src) -and -not $sameVolume) {
+                            Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction Stop
+                        } else {
+                            Move-Item -LiteralPath $src -Destination $d -Force -ErrorAction Stop
+                        }
+                        $script:statusMsg="Moved to $d"
+                    } else {
+                        Copy-Item -LiteralPath $src -Destination $d -Recurse -Force -ErrorAction Stop
+                        $script:statusMsg="Copied to $d"
+                    }
+                    Refresh-Items
+                } catch { $script:statusMsg = "Copy/Move failed: $($_.Exception.Message)" }
             }; return
         }
         '^Rename$' {
@@ -599,15 +576,13 @@ function Invoke-MenuAction([string]$action) {
         }
         '^Delete$' {
             $script:actionItem = $item
-            Require-Password 'delete' {
-                Begin-Confirm "Delete '$($script:actionItem.Name)'?" {
-                    param($yes)
-                    $it = $script:actionItem
-                    $script:mode='browse'
-                    if (-not $yes) { $script:statusMsg='Delete cancelled.'; return }
-                    try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction Stop; $script:statusMsg="Deleted: $($it.Name)"; Refresh-Items }
-                    catch { $script:statusMsg = "Delete failed: $($_.Exception.Message)" }
-                }
+            Begin-Confirm "Delete '$($script:actionItem.Name)'?" {
+                param($yes)
+                $it = $script:actionItem
+                $script:mode='browse'
+                if (-not $yes) { $script:statusMsg='Delete cancelled.'; return }
+                try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction Stop; $script:statusMsg="Deleted: $($it.Name)"; Refresh-Items }
+                catch { $script:statusMsg = "Delete failed: $($_.Exception.Message)" }
             }; return
         }
         '^Properties / Info$' { Show-Info $item; return }
@@ -634,7 +609,7 @@ function Draw-UI {
     # Header
     $hdr = " FileSail v$($script:appVersion)  |  $($script:currentPath)"
     $screen.Write(0, 0, $hdr, $attrHeader, $w)
-    $hint = " Arrows/Mouse: navigate  Enter: open  M: actions  Backspace: up  N: new  C: cmd  Esc: exit "
+    $hint = " Arrows/Mouse: navigate  Enter: open folder / file menu  M: actions  Backspace: up  N: new  C: cmd  Esc: exit "
     if ($h -gt 1) { $screen.Write(0, 1, $hint, $attrBar, $w) }
 
     # File list area
@@ -727,8 +702,7 @@ function Draw-UI {
             }
             $py++
             if ($py -ge $bottomPane) { $py = [Math]::Max($listTop+2, $bottomPane - 3) }
-            $shown = if ($script:inputMasked) { '*' * $script:inputText.Length } else { $script:inputText }
-            $box = '> ' + $shown
+            $box = '> ' + $script:inputText
             if ($box.Length -gt $wrapW) { $box = '> ~' + $box.Substring($box.Length - ($wrapW-3)) }
             $screen.Write(($px+2), $py, $box.PadRight($wrapW), $attrSel, $innerW)
             $py += 2
@@ -781,7 +755,8 @@ function Get-ListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
 function Handle-ActivateSelection {
     if ($script:items.Count -eq 0) { return }
     if ($script:selected -lt 0 -or $script:selected -ge $script:items.Count) { return }
-    Open-SelectedItem
+    $it = $script:items[$script:selected]
+    if ($it.IsDir) { Open-SelectedItem } else { Show-ActionMenu $it }
 }
 
 function Go-UpFolder {
@@ -831,7 +806,7 @@ try {
                 if ($script:mode -eq 'input') {
                     if ($vk -eq 27) {
                         $script:mode='browse'; $script:statusMsg='Input cancelled.'
-                        $script:inputAction=$null; $script:pendingPasswordAction=$null
+                        $script:inputAction=$null
                     }
                     elseif ($vk -eq 13) {
                         $action=$script:inputAction; $txt=$script:inputText

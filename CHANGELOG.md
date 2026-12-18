@@ -5,8 +5,17 @@ All notable changes to FileSail are documented in this file.
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
-(for example, `v1.1.2`). The original `1.0.0` release was published under the legacy
+(for example, `v1.1.3`). The original `1.0.0` release was published under the legacy
 tag `FileSail`.
+
+## [1.1.3] - 2026-12-18
+
+### Changed
+
+- Removed the password prompt from Copy/Move and Delete. Delete still requires a separate confirmation.
+- Pressing `Enter` on a file now opens the action menu instead of launching the file directly. Pressing `Enter` on a folder still opens the folder.
+- Removed password input masking, which is no longer needed.
+- Updated the application hint bar, status text, website, and README to match the new behavior.
 
 ## [1.1.2] - 2026-12-17
 
@@ -81,6 +90,7 @@ tag `FileSail`.
   support.
 - FileSail logo, website, and documentation.
 
+[1.1.3]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.3
 [1.1.2]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.2
 [1.1.0]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gamermuntahi/FileSail/releases/tag/FileSail
