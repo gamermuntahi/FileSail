@@ -5,8 +5,57 @@ All notable changes to FileSail are documented in this file.
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`.
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
-(for example, `v1.1.5`). The original `1.0.0` release was published under the legacy
-tag `FileSail`.
+(for example, `v1.2.0`). The original `1.0.0` release was published under the legacy
+tag `FileSail`. Version 1.2.0 is on the `main` branch of the repository; the latest
+published GitHub release is 1.1.5 and no GitHub release has been published for 1.2.0.
+
+## [1.2.0] - 2026-12-19
+
+### Added
+
+- Added a clickable breadcrumb path bar on the second row. Click any ancestor segment,
+  or press `B` to focus the bar and use `Left`/`Right`, `Home`/`End`, `Enter`/`Space`,
+  `Backspace`, and `Esc`/`B`. Opening a folder from the breadcrumb bar clears an active
+  Smart Search.
+- Added a **Sort & Filter** panel (`V`, or click the Sort/Filter badges in the shortcut
+  bar). Sort by name, size, type, date modified, or relevance (in Smart Search results)
+  in ascending or descending order. Filter by all items, files only, large (>= 100 MB),
+  small (< 1 MB), documents, images, video, audio, archives, code/scripts, modified
+  today, modified last 7 days, modified last 30 days, or a custom extension list. The
+  panel also has Reset and Close actions; Reset restores Relevance in Smart Search results
+  and Name in folder listings.
+- Added the `MODIFIED` column (`yyyy-MM-dd HH:mm`) and type tags (`[DIR]`, `[UP ]`, and
+  short file-extension tags such as `[PDF]` and `[TXT]`). The active sort column shows
+  `^` or `v`. Directories stay grouped before files, and the `..` parent entry stays
+  first.
+- Added folder-scoped Smart Search (`/` or `?` for a new query, `Ctrl+F` to edit the
+  current query, `Ctrl+R` to rebuild the index and rerun). The compiled inline C# engine
+  indexes folder trees in parallel with 2-8 worker threads, skips reparse points and
+  junctions, caps an index at 250,000 items and results at 5,000, and caches indexes in
+  memory per searched folder for 5 minutes.
+- Added Smart Search query terms: case-insensitive name/path terms, quoted phrases,
+  `-term` exclusion, `ext:`, `type:`/`kind:` groups, `size:` comparisons, equality and
+  ranges, `date:` presets and specific dates, `after:`, and `before:`. Results are
+  scored by relevance, then directories, relative path, and name.
+- Search results display relative paths and support the normal file actions. File
+  operations performed in FileSail automatically refresh an active search, while
+  opening a folder result leaves search mode and opens that folder.
+
+### Changed
+
+- Replaced the old hint bar with a context-sensitive shortcut bar and clickable
+  Sort/Filter badges. Updated the status bar and empty-folder, no-match, and
+  filtered-empty messages.
+- Sorting and filtering settings persist while navigating and searching in the current
+  session. Folder listings keep directories visible under every filter except
+  `Files only`; search results hide directories whenever a non-`All items` filter is
+  active.
+- FileSail 1.2.0 is on `main`; no GitHub release was created for this version.
+
+### Fixed
+
+- Fixed list scrolling so the selected row remains visible at the bottom of the file
+  list and destination picker.
 
 ## [1.1.5] - 2026-12-18
 
@@ -121,6 +170,7 @@ tag `FileSail`.
   support.
 - FileSail logo, website, and documentation.
 
+[1.2.0]: https://github.com/gamermuntahi/FileSail/compare/v1.1.5...main
 [1.1.5]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.5
 [1.1.4]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.4
 [1.1.3]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.3

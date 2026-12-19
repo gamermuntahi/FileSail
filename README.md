@@ -19,6 +19,9 @@ FileSail is primarily an everyday file management application, not a dedicated d
 - [Usage](#usage)
   - [Keyboard controls](#keyboard-controls)
   - [Mouse controls](#mouse-controls)
+  - [Breadcrumb navigation](#breadcrumb-navigation)
+  - [Sorting and filtering](#sorting-and-filtering)
+  - [Smart Search](#smart-search)
 - [File Operations](#file-operations)
 - [Safety and Data Protection](#safety-and-data-protection)
 - [Privacy and Security](#privacy-and-security)
@@ -35,7 +38,7 @@ FileSail is primarily an everyday file management application, not a dedicated d
 
 FileSail is a portable Windows application delivered as a single batch file. It runs an embedded Windows PowerShell engine with inline C# and uses the Win32 Console API to draw its interface and read keyboard and mouse input. No third-party libraries are required.
 
-The application opens in the folder where it was launched. The main browser does not have an address bar, a drive picker, or a search box. To browse another drive, start FileSail from that drive or from a folder on it (see [Starting FileSail](#starting-filesail)); the copy and move destination picker can also list ready drives.
+The application opens in the folder where it was launched. The main browser has a clickable breadcrumb path bar, sorting and filtering controls, and a folder-scoped Smart Search, but it does not have a drive picker or a free-form "go to path" address bar. To browse another drive, start FileSail from that drive or from a folder on it (see [Starting FileSail](#starting-filesail)); the copy and move destination picker can also list ready drives.
 
 | FileSail is | FileSail is not |
 |---|---|
@@ -48,10 +51,13 @@ The application opens in the folder where it was launched. The main browser does
 
 ### User interface
 
-- A console-based text user interface with a header, file list, hint bar, and status bar.
+- A console-based text user interface with a header, clickable breadcrumb path bar, sort/filter summary bar, file list, context shortcut bar, and status bar.
 - The current version is shown next to the FileSail name in the console window title and the top header bar.
 - Keyboard and mouse navigation.
 - When you are in browse mode, pressing `Enter` on a folder opens it. Pressing `Enter` on a file opens its action menu.
+- A breadcrumb path bar that opens ancestor folders with a click or from the keyboard (`B`).
+- A **Sort & Filter** panel (`V`, or click the sort/filter badges in the shortcut bar) for sorting by name, size, type, or date modified in ascending or descending order (plus relevance in Smart Search results), and filtering items by size, type, date modified, or custom extension.
+- A folder-scoped **Smart Search** (`/` or `?` for a new search, `Ctrl+F` to edit) with a compiled, multi-threaded C# index, cached in-memory results, and structured query terms such as `ext:`, `type:`, `size:`, `date:`, `after:`, `before:`, and `-exclude`.
 - A highlighted selection and an interactive action menu.
 - Redrawing when the console size changes.
 - A scrolling file list that follows the current selection.
@@ -305,11 +311,12 @@ FileSail does not change drives from inside the interface.
 
 The screen contains:
 
-- A header showing the FileSail version and the current folder.
-- A hint bar with the main shortcuts.
-- A file list with `TYPE`, `NAME`, and `SIZE` columns. Folders are marked `[DIR]`, and the `..` entry opens the parent folder.
-- A status bar showing the selected item and the latest status message.
-- A side pane for the action menu, input prompts, confirmations, and properties.
+- A header showing the FileSail version and the current folder. While Smart Search results are shown, the header shows the search query and the folder being searched.
+- A breadcrumb path bar with clickable `Path: C: > Users > ...` segments. The current segment is at the right. Long paths drop leading segments only in the display (shown with `... >`) while keeping the remaining segments clickable.
+- A file list with `TYPE`, `NAME`, `MODIFIED`, and `SIZE` columns. Folders are marked `[DIR]`, files show a short extension tag such as `[PDF]` or `[TXT]`, and the `..` entry opens the parent folder. The active sort column shows `^` for ascending or `v` for descending.
+- A shortcut/context bar above the status bar. In browse mode it shows clickable **Sort** and **Filter** badges plus key hints. In other modes it shows the shortcuts for that mode.
+- A status bar showing the selected item and the latest status message. In search results, the selected item is shown with its path relative to the searched folder.
+- A side pane for the action menu, input prompts, confirmations, properties, and the **Sort & Filter** panel.
 
 ### Keyboard controls
 
@@ -318,15 +325,20 @@ The screen contains:
 | `Up Arrow` | Move the selection up. |
 | `Down Arrow` | Move the selection down. |
 | `Enter` | Open the selected folder, or open the action menu for the selected file. |
-| `Backspace` | Go to the parent folder. |
+| `Backspace` | Go to the parent folder. In search results, clear the search instead. |
 | `M` | Open the action menu for the selected item. |
 | `N` | Create a new file or folder. |
 | `C` | Open a Command Prompt or run a custom command. |
+| `V` | Open the **Sort & Filter** panel. |
+| `B` | Focus the breadcrumb path bar for keyboard navigation. |
+| `/` or `?` | Start a new Smart Search in the current folder. |
+| `Ctrl+F` | Edit the active Smart Search query (or start a search when none is active). |
+| `Ctrl+R` | Refresh the current folder; in search results, rebuild the search index and rerun the query. |
 | `Page Up` | Move the selection up by 10 items. |
 | `Page Down` | Move the selection down by 10 items. |
 | `Home` | Select the first item. |
 | `End` | Select the last item. |
-| `Esc` | Exit FileSail. |
+| `Esc` | Exit FileSail. In search results, clear the search and return to the folder listing instead. |
 
 Keys inside dialogs:
 
@@ -338,6 +350,15 @@ Keys inside dialogs:
 | Input prompt | `Home`, `End` | Jump to the start or end of the text. |
 | Input prompt | `Backspace`, `Delete` | Delete the character before or at the cursor. |
 | Input prompt | `Ctrl+V` | Paste text from the clipboard. |
+| Breadcrumb bar | `Left Arrow`, `Right Arrow` | Move between path segments. |
+| Breadcrumb bar | `Home`, `End` | Jump to the drive root or the current folder segment. |
+| Breadcrumb bar | `Enter` or `Space` | Open the selected segment. |
+| Breadcrumb bar | `Backspace` | Go to the parent folder. |
+| Breadcrumb bar | `Esc` or `B` | Leave breadcrumb focus without navigating. |
+| Sort & Filter panel | `Up Arrow`, `Down Arrow`, `Home`, `End` | Move between options. |
+| Sort & Filter panel | `Enter`, `Space`, or `Right Arrow` | Cycle the highlighted sort/filter value, toggle direction, or activate the highlighted action. |
+| Sort & Filter panel | `Left Arrow` | Step the highlighted sort/filter value backward. |
+| Sort & Filter panel | `Esc` | Close the panel. |
 | Destination picker | `Up Arrow`, `Down Arrow` | Move between entries. |
 | Destination picker | `Enter` or `Right Arrow` | Open a folder, select a drive, or activate the highlighted entry. |
 | Destination picker | `U` | Use the displayed folder as the destination. |
@@ -355,7 +376,7 @@ Keys inside dialogs:
 | Confirmation | `Esc` | Cancel (equivalent to No). |
 | Properties / Info | `Enter`, `Esc`, or `Space` | Close the panel. |
 
-In browse mode, `Esc` exits the application. In a dialog, `Esc` closes the dialog instead. `Ctrl+C` behaves the same as `Esc`.
+In browse mode, `Esc` exits the application unless Smart Search results are active, in which case it clears the search. In a dialog, `Esc` closes the dialog instead. `Ctrl+C` behaves the same as `Esc`.
 
 ### Mouse controls
 
@@ -363,14 +384,90 @@ In browse mode, `Esc` exits the application. In a dialog, `Esc` closes the dialo
 |---|---|
 | Click a folder or the `..` entry | Open it. |
 | Click a file | Open the action menu for that file. |
+| Click a breadcrumb segment | Open that ancestor folder (and clear active search results). |
+| Click the **Sort** or **Filter** badge in the shortcut bar | Open the **Sort & Filter** panel. |
+| Click an option in the **Sort & Filter** panel | Activate or cycle that option. |
 | Click an action, a confirmation button, or **Close** | Activate it. |
 | Click an entry in the destination picker | Open a folder or drive, go up, or activate **[ Use this folder ]**, **[ Type a path... ]**, or **[ Drives ]**. |
-| Hover over a list item or menu action | Highlight it. |
+| Hover over a list item, breadcrumb segment, or panel option | Highlight it. |
 | Mouse wheel in the file list | Move the selection by three items. |
 | Mouse wheel in the destination picker | Move the selection by three items. |
 | Mouse wheel in the action menu | Move the selection by one action. |
+| Mouse wheel in the **Sort & Filter** panel | Move the option highlight by one row. |
 
 FileSail uses single clicks; a double-click is not required.
+
+### Breadcrumb navigation
+
+The second row shows the current folder as path segments separated by `>`. Click any segment to jump directly to that ancestor folder.
+
+For keyboard navigation, press `B` in browse mode. The breadcrumb bar becomes focused and highlights the current folder segment. Use `Left` and `Right` (or `Home` and `End`) to choose a segment, `Enter` or `Space` to open it, and `Esc` or `B` to return to the file list without navigating. `Backspace` goes to the parent folder.
+
+Breadcrumbs only navigate ancestors of the folder currently displayed; they do not switch drives. While Smart Search results are visible, the breadcrumb bar still represents the searched folder, and opening a segment leaves the search results and opens that folder.
+
+### Sorting and filtering
+
+Press `V` or click the **Sort** / **Filter** badges in the shortcut bar to open the **Sort & Filter** panel on the right.
+
+- **Sort by:** `Name`, `Size`, `Type` (file extension), or `Date modified`. In Smart Search results, `Relevance` is also available and is the default; it can be reselected after choosing another sort or using Reset. `Enter`/`Right` cycles forward, `Left` cycles backward.
+- **Direction:** `Ascending` or `Descending`.
+- **Filter:** `All items`, `Files only`, `Large (>= 100 MB)`, `Small (< 1 MB)`, `Documents`, `Images`, `Video`, `Audio`, `Archives`, `Code / scripts`, `Modified today`, `Modified last 7 days`, `Modified last 30 days`, and a configured extension filter when one has been set.
+- **Custom extension filter:** press `Enter` and type one or more extensions separated by commas, semicolons, or spaces (for example `pdf, docx, txt`). Leading dots or `*` characters are accepted and duplicates are ignored. The filter is activated immediately and empty input leaves it unchanged.
+- **Reset sort & filter:** restores the default sort (Relevance in Smart Search results, Name in folder listings), ascending direction, `All items`, and clears the custom extension filter.
+- **Close:** closes the panel.
+
+Folders stay grouped before files. Size and Type sorting order files; directories are ordered by name, or by date modified when Date modified sorting is active. In search results, Name sorting uses the displayed relative path. The file list shows the modified timestamp and the active column header shows the active sort direction (Relevance is shown in the shortcut bar instead because it is not a column).
+
+In a folder listing, directories remain visible under every filter except `Files only`, so you can still navigate into them; the `..` parent entry always remains visible. In Smart Search results, directories are hidden whenever a non-`All items` filter is active. Filters use these categories and exact thresholds:
+
+| Filter | Matches |
+|---|---|
+| Large | Files of at least 100 MB (104,857,600 bytes). |
+| Small | Files smaller than 1 MB (1,048,576 bytes). |
+| Documents | `pdf`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `txt`, `rtf`, `odt`, `ods`, `odp`, `csv`, `md`, `epub`, `log`. |
+| Images | `jpg`, `jpeg`, `png`, `gif`, `bmp`, `webp`, `svg`, `ico`, `tif`, `tiff`, `heic`, `raw`. |
+| Video | `mp4`, `mkv`, `avi`, `mov`, `wmv`, `flv`, `webm`, `m4v`, `mpg`, `mpeg`, `3gp`, `ts`. |
+| Audio | `mp3`, `wav`, `flac`, `aac`, `ogg`, `m4a`, `wma`, `opus`, `mid`, `midi`. |
+| Archives | `zip`, `rar`, `7z`, `tar`, `gz`, `bz2`, `xz`, `iso`, `cab`, `tgz`, `zst`. |
+| Code / scripts | `ps1`, `psm1`, `bat`, `cmd`, `cs`, `js`, `ts`, `html`, `htm`, `css`, `json`, `xml`, `yml`, `yaml`, `py`, `java`, `c`, `cpp`, `h`, `hpp`, `go`, `rs`, `sh`, `sql`, `ini`, `cfg`, `conf`, `toml`, `vue`, `jsx`, `tsx`. |
+| Modified today / last 7 / last 30 days | Files whose last-write time is today (from local midnight) or within the previous 7 or 30 days. |
+
+Sort and filter settings stay active while you move between folders and while you search during the same FileSail session. They are not saved to disk.
+
+### Smart Search
+
+Smart Search finds files and folders anywhere below the folder currently displayed, using names, relative paths, and file metadata. It does not search inside file contents.
+
+1. Press `/` (or `?`) in browse mode. Type a query and press `Enter` (or press `Esc` to cancel).
+2. FileSail builds an index for the current folder tree and shows matching items with their path relative to that folder. Results open, copy, move, rename, delete, and inspect like normal items.
+3. Press `Esc` or `Backspace` to clear the search and return to the normal folder listing. Opening a folder result also leaves search mode and opens that folder.
+4. Press `/` for a new search, `Ctrl+F` to edit the current query, or `Ctrl+R` to rebuild the index and rerun the query.
+
+Query syntax:
+
+| Term | Meaning |
+|---|---|
+| `report` | Match terms are case-insensitive and all required terms must appear in the item name or relative path. |
+| `"annual report"` | Quote a phrase containing spaces. |
+| `-backup` | Exclude items whose name or relative path contains `backup`. |
+| `ext:pdf`, `ext:pdf,docx` | Match only those file extensions (a leading dot or `*.` is accepted). |
+| `type:image`, `type:video`, `type:audio`, `type:document`, `type:archive`, `type:code` | Match the same media/document/archive/code extension groups used by the filters. |
+| `type:folder`, `type:file`, `kind:folder`, `kind:file` | Restrict results to directories or files. A custom extension such as `type:pdf` also works. `type:folder` matches directories; `kind:` accepts `file`/`files` or `folder`/`dir`/`directory`. |
+| `size:>10mb`, `size:>=1kb`, `size:<500kb`, `size:1mb`, `size:==1mb`, `size:1mb..20mb` | Filter files by size (equality, comparisons, and inclusive ranges). Units are `B`, `KB`, `MB`, `GB`, and `TB` (powers of 1024, case-insensitive); `K`, `M`, `G`, and `T` are also accepted. |
+| `date:today`, `date:yesterday`, `date:week`, `date:month`, `date:thismonth`, `date:thisyear` | Filter by last-write time. `week` and `month` mean the previous 7 and 30 days. |
+| `date:2026-12-19`, `date:2026-12`, `date:2026` | Match a specific day, month, or year. |
+| `after:2026-01-01`, `before:2026-12-31` | Match items modified on or after / before a date. |
+
+Terms are combined with AND (within an `ext:` or `type:` group, listed extensions are alternatives). For example, `report ext:pdf size:>1mb date:thisyear -draft`, `type:image size:>2mb`, or `"project plan" ext:docx,odt`. Each required term adds to a score when it matches the whole name, the start of the name, anywhere in the name, or only the relative path; higher scores rank first. Ties put directories first and then sort by relative path and name. Results initially use Relevance sorting; your current filter settings are applied after ranking, and choosing another sort key re-sorts the filtered results.
+
+How the search stays fast and safe:
+
+- The index is built by compiled C# code using multiple worker threads (up to 8) to traverse folders in parallel. Queries scan the in-memory index and avoid repeated lowercase allocations.
+- Indexes are cached in memory per searched folder for up to 5 minutes, so repeating or refining a query in the same folder skips the filesystem walk. The cache is cleared when FileSail exits. It is not written to disk.
+- While search results are active, file operations performed in FileSail refresh the index automatically. External changes made by other programs are picked up on the next index rebuild (`Ctrl+R`) or after the cache expires.
+- Symbolic links, directory junctions, and other reparse points are not followed. Unreadable folders are skipped and reported in the search status message.
+- To keep time and memory bounded, one index covers at most 250,000 items and the result list shows at most 5,000 matches; the status bar reports when either limit is reached. Search is scoped to the current folder tree, so start FileSail from a higher folder or drive root to search a larger area.
+- Smart Search reads names, paths, sizes, and last-write times locally. It does not read file contents and sends nothing over the network.
 
 ## File Operations
 
@@ -645,9 +742,9 @@ The installers are C# applications. The graphical installer uses Windows Forms; 
 
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`:
 
-- `FileSail/VERSION` is the source-of-truth version number for the current release.
+- `FileSail/VERSION` is the source-of-truth version number for the current release. The latest published GitHub release is `1.1.5`; version `1.2.0` is on the repository's `main` branch and has not been published as a GitHub release.
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
-- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.1.5`). The original `1.0.0` release used the legacy tag `FileSail`.
+- Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.2.0`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.
 - The FileSail application reads `VERSION` from its own folder or the parent repository folder, falling back to a version embedded in `filesail.bat`, and shows it in the console window title and the header bar.
 - The build script validates `FileSail/VERSION`, checks that the embedded fallback in `filesail.bat` matches, writes complete assembly metadata (including file and product version), and generates `FileSail/SHA256SUMS.txt` for the release assets.
@@ -703,10 +800,16 @@ filesail/  (repository root)
 
 ### Navigation
 
-- The main browser has no drive picker, address bar, or "go to path" command. Start it from the drive or folder you want to browse. The copy and move destination picker can list ready drives and open folders.
-- There is no search, filter, tab, or multi-select support.
-- Sorting is fixed: directories first, then files, each sorted by name.
+- The main browser has no drive picker, free-form "go to path" bar, or independent address field; start it from the drive or folder you want to browse. Breadcrumbs navigate to ancestors of the current folder, and the copy and move destination picker can list ready drives and open folders.
+- There is no tab or multi-select support.
+- Sort and filter settings apply for the current session only and are not saved between runs.
 - There is no network browser. You can work with a path only if Windows can access it.
+
+### Search
+
+- Smart Search is scoped to the folder tree where it was started, searches names, relative paths, and metadata only, and does not read file contents.
+- One index covers at most 250,000 items and shows at most 5,000 matches. Symbolic links, directory junctions, and other reparse points are not followed.
+- Search indexes are cached in memory only and are not written to disk. External changes are visible after a search refresh (`Ctrl+R`) or after the 5-minute cache lifetime expires.
 
 ### Copy, move, and delete
 

@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 # Current version. VERSION next to the app (or one folder up in the repository layout) takes
 # precedence; the embedded fallback below keeps a standalone batch file working.
-$script:appVersion = '1.1.5'
+$script:appVersion = '1.2.0'
 $script:versionFromFile = $false
 $versionDirs = @()
 if ($env:FS_HOME) {
@@ -46,8 +46,13 @@ try { $Host.UI.RawUI.WindowTitle = "FileSail v$($script:appVersion)" } catch {}
 if (-not ('FS.ConsoleApi' -as [type])) {
 Add-Type -TypeDefinition @"
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace FS {
     [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; }
@@ -245,6 +250,398 @@ namespace FS {
             return updated;
         }
     }
+
+    public sealed class SearchEntry {
+        public string Name;
+        public string FullName;
+        public string RelativePath;
+        public string Extension;
+        public bool IsDirectory;
+        public long Length;
+        public DateTime Modified;
+    }
+
+    public sealed class SearchIndex {
+        public string Root;
+        public SearchEntry[] Entries;
+        public bool Truncated;
+        public int DirectoryErrors;
+        public long BuildMilliseconds;
+    }
+
+    public sealed class SearchResult {
+        public SearchEntry[] Entries;
+        public int TotalMatches;
+        public bool ResultTruncated;
+        public long QueryMilliseconds;
+    }
+
+    public static class SmartSearch {
+        private sealed class SizeCond { public string Op; public long Value; }
+        private sealed class DateCond { public int Kind; public DateTime Value; }
+        private sealed class QSpec {
+            public List<string> Include = new List<string>();
+            public List<string> Exclude = new List<string>();
+            public List<string> Extensions = new List<string>();
+            public List<SizeCond> Sizes = new List<SizeCond>();
+            public List<DateCond> Dates = new List<DateCond>();
+            public string Kind = "";
+        }
+        private sealed class Match { public SearchEntry Entry; public int Score; }
+
+        private static readonly string[] ImageExt = { "jpg","jpeg","png","gif","bmp","webp","svg","ico","tif","tiff","heic","raw" };
+        private static readonly string[] VideoExt = { "mp4","mkv","avi","mov","wmv","flv","webm","m4v","mpg","mpeg","3gp","ts" };
+        private static readonly string[] AudioExt = { "mp3","wav","flac","aac","ogg","m4a","wma","opus","mid","midi" };
+        private static readonly string[] DocExt = { "pdf","doc","docx","xls","xlsx","ppt","pptx","txt","rtf","odt","ods","odp","csv","md","epub","log" };
+        private static readonly string[] ArchiveExt = { "zip","rar","7z","tar","gz","bz2","xz","iso","cab","tgz","zst" };
+        private static readonly string[] CodeExt = { "ps1","psm1","bat","cmd","cs","js","ts","html","htm","css","json","xml","yml","yaml","py","java","c","cpp","h","hpp","go","rs","sh","sql","ini","cfg","conf","toml","vue","jsx","tsx" };
+
+        public static SearchIndex BuildIndex(string root, int maxEntries) {
+            DateTime started = DateTime.UtcNow;
+            if (maxEntries <= 0) maxEntries = 250000;
+            string rootFull = Path.GetFullPath(root);
+            ConcurrentQueue<string> queue = new ConcurrentQueue<string>();
+            ConcurrentBag<SearchEntry> bag = new ConcurrentBag<SearchEntry>();
+            int entryCount = 0;
+            int pending = 1;
+            int stopped = 0;
+            int truncated = 0;
+            int dirErrors = 0;
+            int workerCount = Environment.ProcessorCount;
+            if (workerCount < 2) workerCount = 2;
+            if (workerCount > 8) workerCount = 8;
+            queue.Enqueue(rootFull);
+            Thread[] workers = new Thread[workerCount];
+            for (int w = 0; w < workerCount; w++) {
+                Thread t = new Thread(delegate() {
+                    while (true) {
+                        if (Thread.VolatileRead(ref stopped) != 0) break;
+                        string dir;
+                        if (!queue.TryDequeue(out dir)) {
+                            if (Thread.VolatileRead(ref pending) == 0) break;
+                            Thread.Sleep(1);
+                            continue;
+                        }
+                        try {
+                            DirectoryInfo di = new DirectoryInfo(dir);
+                            FileSystemInfo[] infos = di.GetFileSystemInfos();
+                            for (int i = 0; i < infos.Length; i++) {
+                                if (Thread.VolatileRead(ref stopped) != 0) break;
+                                FileSystemInfo info = infos[i];
+                                try {
+                                    FileAttributes attrs = info.Attributes;
+                                    if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                                    bool isDir = (attrs & FileAttributes.Directory) != 0;
+                                    int c = Interlocked.Increment(ref entryCount);
+                                    if (c > maxEntries) {
+                                        Interlocked.Exchange(ref stopped, 1);
+                                        Interlocked.Exchange(ref truncated, 1);
+                                        break;
+                                    }
+                                    SearchEntry e = new SearchEntry();
+                                    e.Name = info.Name;
+                                    e.FullName = info.FullName;
+                                    e.RelativePath = info.FullName.Substring(rootFull.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                    e.IsDirectory = isDir;
+                                    e.Modified = info.LastWriteTime;
+                                    if (isDir) {
+                                        e.Extension = "";
+                                        e.Length = -1;
+                                        queue.Enqueue(info.FullName);
+                                        Interlocked.Increment(ref pending);
+                                    } else {
+                                        FileInfo fi = info as FileInfo;
+                                        e.Length = fi != null ? fi.Length : 0;
+                                        string ext = info.Extension;
+                                        e.Extension = ext == null ? "" : ext.TrimStart('.').ToLowerInvariant();
+                                    }
+                                    bag.Add(e);
+                                } catch (Exception) { }
+                            }
+                        } catch (Exception) {
+                            Interlocked.Increment(ref dirErrors);
+                        }
+                        Interlocked.Decrement(ref pending);
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+                workers[w] = t;
+            }
+            for (int i = 0; i < workers.Length; i++) workers[i].Join();
+            SearchEntry[] entries = new SearchEntry[bag.Count];
+            bag.CopyTo(entries, 0);
+            SearchIndex index = new SearchIndex();
+            index.Root = rootFull;
+            index.Entries = entries;
+            index.Truncated = Thread.VolatileRead(ref truncated) != 0;
+            index.DirectoryErrors = Thread.VolatileRead(ref dirErrors);
+            index.BuildMilliseconds = (long)(DateTime.UtcNow - started).TotalMilliseconds;
+            return index;
+        }
+
+        private static List<string> Tokenize(string query) {
+            List<string> tokens = new List<string>();
+            if (query == null) return tokens;
+            StringBuilder sb = new StringBuilder();
+            bool quoted = false;
+            for (int i = 0; i < query.Length; i++) {
+                char c = query[i];
+                if (c == '"') { quoted = !quoted; continue; }
+                if (char.IsWhiteSpace(c) && !quoted) {
+                    if (sb.Length > 0) { tokens.Add(sb.ToString()); sb.Length = 0; }
+                } else sb.Append(c);
+            }
+            if (sb.Length > 0) tokens.Add(sb.ToString());
+            return tokens;
+        }
+
+        private static void AddAll(List<string> target, string[] values) {
+            for (int i = 0; i < values.Length; i++) target.Add(values[i]);
+        }
+
+        private static bool TryParseSizeValue(string text, out long value) {
+            value = 0;
+            string s = (text ?? "").Trim().ToLowerInvariant().Replace(" ", "");
+            if (s.Length == 0) return false;
+            int i = 0;
+            bool dot = false;
+            while (i < s.Length) {
+                char c = s[i];
+                if (c >= '0' && c <= '9') { i++; continue; }
+                if (c == '.' && !dot) { dot = true; i++; continue; }
+                break;
+            }
+            if (i == 0) return false;
+            double num;
+            if (!Double.TryParse(s.Substring(0, i), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out num)) return false;
+            string suffix = s.Substring(i);
+            long mult = 1;
+            if (suffix == "" || suffix == "b") mult = 1;
+            else if (suffix == "k" || suffix == "kb") mult = 1024L;
+            else if (suffix == "m" || suffix == "mb") mult = 1024L * 1024L;
+            else if (suffix == "g" || suffix == "gb") mult = 1024L * 1024L * 1024L;
+            else if (suffix == "t" || suffix == "tb") mult = 1024L * 1024L * 1024L * 1024L;
+            else return false;
+            double product = num * mult;
+            if (product < 0 || product > 9.0e18) return false;
+            value = (long)Math.Round(product);
+            return true;
+        }
+
+        private static bool TryParseDatePoint(string text, out DateTime value) {
+            value = DateTime.MinValue;
+            string s = (text ?? "").Trim();
+            if (DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out value)) return true;
+            if (DateTime.TryParseExact(s, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out value)) return true;
+            if (DateTime.TryParseExact(s, "yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out value)) return true;
+            if (DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out value)) { value = value.Date; return true; }
+            return false;
+        }
+
+        private static void ParseClause(QSpec spec, string term, bool negative) {
+            string lower = term.ToLowerInvariant();
+            if (negative) { spec.Exclude.Add(lower); return; }
+            if (lower.StartsWith("ext:")) {
+                string val = term.Substring(4);
+                bool any = false;
+                string[] parts = val.Split(new char[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < parts.Length; i++) {
+                    string p = parts[i].Trim().ToLowerInvariant();
+                    if (p.StartsWith("*.")) p = p.Substring(2);
+                    else if (p.StartsWith(".") || p.StartsWith("*")) p = p.TrimStart('.', '*');
+                    if (p.Length > 0) { spec.Extensions.Add(p); any = true; }
+                }
+                if (any) return;
+            } else if (lower.StartsWith("type:")) {
+                string t = term.Substring(5).Trim().ToLowerInvariant();
+                if (t == "image" || t == "images" || t == "picture" || t == "pictures") { AddAll(spec.Extensions, ImageExt); return; }
+                if (t == "video" || t == "videos" || t == "movie" || t == "movies") { AddAll(spec.Extensions, VideoExt); return; }
+                if (t == "audio" || t == "music" || t == "sound") { AddAll(spec.Extensions, AudioExt); return; }
+                if (t == "document" || t == "documents" || t == "doc" || t == "docs") { AddAll(spec.Extensions, DocExt); return; }
+                if (t == "archive" || t == "archives" || t == "compressed") { AddAll(spec.Extensions, ArchiveExt); return; }
+                if (t == "code" || t == "script" || t == "scripts" || t == "source") { AddAll(spec.Extensions, CodeExt); return; }
+                if (t == "folder" || t == "folders" || t == "dir" || t == "directory" || t == "directories") { spec.Kind = "dir"; return; }
+                if (t == "file" || t == "files") { spec.Kind = "file"; return; }
+                if (t.Length > 0) { spec.Extensions.Add(t.TrimStart('.', '*')); return; }
+            } else if (lower.StartsWith("kind:")) {
+                string k = term.Substring(5).Trim().ToLowerInvariant();
+                if (k == "file" || k == "files") { spec.Kind = "file"; return; }
+                if (k == "folder" || k == "dir" || k == "directory") { spec.Kind = "dir"; return; }
+            } else if (lower.StartsWith("size:")) {
+                string val = term.Substring(5).Trim().ToLowerInvariant().Replace(" ", "");
+                int rangeIdx = val.IndexOf("..");
+                if (rangeIdx > 0) {
+                    long lo, hi;
+                    if (TryParseSizeValue(val.Substring(0, rangeIdx), out lo) && TryParseSizeValue(val.Substring(rangeIdx + 2), out hi)) {
+                        spec.Sizes.Add(new SizeCond { Op = ">=", Value = lo });
+                        spec.Sizes.Add(new SizeCond { Op = "<=", Value = hi });
+                        return;
+                    }
+                } else {
+                    string op = "=";
+                    string num = val;
+                    if (val.StartsWith(">=") || val.StartsWith("<=") || val.StartsWith("==")) { op = val.Substring(0, 2); num = val.Substring(2); }
+                    else if (val.StartsWith(">") || val.StartsWith("<")) { op = val.Substring(0, 1); num = val.Substring(1); }
+                    long sz;
+                    if (TryParseSizeValue(num, out sz)) { spec.Sizes.Add(new SizeCond { Op = op, Value = sz }); return; }
+                }
+            } else if (lower.StartsWith("date:")) {
+                string d = term.Substring(5).Trim().ToLowerInvariant();
+                DateTime now = DateTime.Now;
+                if (d == "today") {
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = now.Date });
+                    spec.Dates.Add(new DateCond { Kind = 1, Value = now.Date.AddDays(1) });
+                    return;
+                }
+                if (d == "yesterday") {
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = now.Date.AddDays(-1) });
+                    spec.Dates.Add(new DateCond { Kind = 1, Value = now.Date });
+                    return;
+                }
+                if (d == "week" || d == "7d" || d == "7days" || d == "last7") {
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = now.AddDays(-7) });
+                    return;
+                }
+                if (d == "month" || d == "30d" || d == "30days" || d == "last30") {
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = now.AddDays(-30) });
+                    return;
+                }
+                if (d == "thismonth") {
+                    DateTime first = new DateTime(now.Year, now.Month, 1);
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = first });
+                    spec.Dates.Add(new DateCond { Kind = 1, Value = first.AddMonths(1) });
+                    return;
+                }
+                if (d == "thisyear") {
+                    DateTime first = new DateTime(now.Year, 1, 1);
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = first });
+                    spec.Dates.Add(new DateCond { Kind = 1, Value = first.AddYears(1) });
+                    return;
+                }
+                DateTime point;
+                if (TryParseDatePoint(d, out point)) {
+                    if (d.Length == 4) {
+                        spec.Dates.Add(new DateCond { Kind = 0, Value = new DateTime(point.Year, 1, 1) });
+                        spec.Dates.Add(new DateCond { Kind = 1, Value = new DateTime(point.Year + 1, 1, 1) });
+                    } else if (d.Length == 7) {
+                        DateTime first = new DateTime(point.Year, point.Month, 1);
+                        spec.Dates.Add(new DateCond { Kind = 0, Value = first });
+                        spec.Dates.Add(new DateCond { Kind = 1, Value = first.AddMonths(1) });
+                    } else {
+                        spec.Dates.Add(new DateCond { Kind = 0, Value = point.Date });
+                        spec.Dates.Add(new DateCond { Kind = 1, Value = point.Date.AddDays(1) });
+                    }
+                    return;
+                }
+            } else if (lower.StartsWith("after:")) {
+                DateTime point;
+                if (TryParseDatePoint(term.Substring(6), out point)) {
+                    spec.Dates.Add(new DateCond { Kind = 0, Value = point });
+                    return;
+                }
+            } else if (lower.StartsWith("before:")) {
+                DateTime point;
+                if (TryParseDatePoint(term.Substring(7), out point)) {
+                    spec.Dates.Add(new DateCond { Kind = 1, Value = point });
+                    return;
+                }
+            }
+            spec.Include.Add(lower);
+        }
+
+        private static bool EvalSize(SizeCond c, long len) {
+            if (c.Op == ">") return len > c.Value;
+            if (c.Op == ">=") return len >= c.Value;
+            if (c.Op == "<") return len < c.Value;
+            if (c.Op == "<=") return len <= c.Value;
+            return len == c.Value;
+        }
+
+        private static bool EvalDate(DateCond c, DateTime modified, DateTime now) {
+            if (c.Kind == 0) return modified >= c.Value;
+            if (c.Kind == 1) return modified < c.Value;
+            if (c.Kind == 2) return modified.Date == c.Value.Date;
+            return true;
+        }
+
+        public static SearchResult Query(SearchIndex index, string query, int maxResults) {
+            DateTime started = DateTime.UtcNow;
+            if (maxResults <= 0) maxResults = 2000;
+            QSpec spec = new QSpec();
+            List<string> tokens = Tokenize(query);
+            for (int i = 0; i < tokens.Count; i++) {
+                string t = tokens[i];
+                if (t.Length == 0) continue;
+                if (t.StartsWith("-") && t.Length > 1) ParseClause(spec, t.Substring(1), true);
+                else ParseClause(spec, t, false);
+            }
+            List<Match> matches = new List<Match>();
+            SearchEntry[] entries = index.Entries;
+            DateTime now = DateTime.Now;
+            for (int i = 0; i < entries.Length; i++) {
+                SearchEntry e = entries[i];
+                if (spec.Kind == "file" && e.IsDirectory) continue;
+                if (spec.Kind == "dir" && !e.IsDirectory) continue;
+                if (spec.Extensions.Count > 0) {
+                    if (e.IsDirectory) continue;
+                    bool extOk = false;
+                    for (int x = 0; x < spec.Extensions.Count; x++) {
+                        string ex = spec.Extensions[x];
+                        if (e.Extension == ex || e.Name.EndsWith("." + ex, StringComparison.OrdinalIgnoreCase)) { extOk = true; break; }
+                    }
+                    if (!extOk) continue;
+                }
+                if (spec.Sizes.Count > 0) {
+                    if (e.IsDirectory) continue;
+                    bool sizeOk = true;
+                    for (int s = 0; s < spec.Sizes.Count; s++) { if (!EvalSize(spec.Sizes[s], e.Length)) { sizeOk = false; break; } }
+                    if (!sizeOk) continue;
+                }
+                bool dateOk = true;
+                for (int d = 0; d < spec.Dates.Count; d++) { if (!EvalDate(spec.Dates[d], e.Modified, now)) { dateOk = false; break; } }
+                if (!dateOk) continue;
+                bool ok = true;
+                int score = 0;
+                for (int t = 0; t < spec.Include.Count; t++) {
+                    string term = spec.Include[t];
+                    bool inName = e.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool inPath = inName || e.RelativePath.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!inName && !inPath) { ok = false; break; }
+                    if (inName) {
+                        if (e.Name.Equals(term, StringComparison.OrdinalIgnoreCase)) score += 1000;
+                        else if (e.Name.StartsWith(term, StringComparison.OrdinalIgnoreCase)) score += 400;
+                        else score += 200;
+                    } else score += 50;
+                }
+                if (!ok) continue;
+                for (int x = 0; x < spec.Exclude.Count; x++) {
+                    string ex = spec.Exclude[x];
+                    if (e.Name.IndexOf(ex, StringComparison.OrdinalIgnoreCase) >= 0 || e.RelativePath.IndexOf(ex, StringComparison.OrdinalIgnoreCase) >= 0) { ok = false; break; }
+                }
+                if (!ok) continue;
+                matches.Add(new Match { Entry = e, Score = score });
+            }
+            matches.Sort(delegate(Match a, Match b) {
+                int c = b.Score.CompareTo(a.Score);
+                if (c != 0) return c;
+                int d = b.Entry.IsDirectory.CompareTo(a.Entry.IsDirectory);
+                if (d != 0) return d;
+                c = String.Compare(a.Entry.RelativePath, b.Entry.RelativePath, StringComparison.OrdinalIgnoreCase);
+                if (c != 0) return c;
+                return String.Compare(a.Entry.Name, b.Entry.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            SearchResult result = new SearchResult();
+            result.TotalMatches = matches.Count;
+            int count = matches.Count > maxResults ? maxResults : matches.Count;
+            result.ResultTruncated = matches.Count > maxResults;
+            SearchEntry[] outEntries = new SearchEntry[count];
+            for (int i = 0; i < count; i++) outEntries[i] = matches[i].Entry;
+            result.Entries = outEntries;
+            result.QueryMilliseconds = (long)(DateTime.UtcNow - started).TotalMilliseconds;
+            return result;
+        }
+    }
 }
 "@
 }
@@ -326,24 +723,29 @@ function Get-ParentPath([string]$path) {
     return $parent
 }
 
+function Get-FileTypeTag([string]$name, [bool]$isDir) {
+    if ($isDir) { return '[DIR]' }
+    $ext = [IO.Path]::GetExtension([string]$name).TrimStart('.').ToLowerInvariant()
+    if (-not $ext) { return '[FIL]' }
+    if ($ext.Length -gt 3) { $ext = $ext.Substring(0, 3) }
+    return ('[' + $ext.ToUpperInvariant().PadRight(3) + ']')
+}
+
 function Get-DirectoryItems([string]$path) {
     $items = New-Object System.Collections.ArrayList
     $parent = Get-ParentPath $path
     if ($parent) {
-        [void]$items.Add([pscustomobject]@{ Name='..'; FullName=$parent; IsDir=$true; IsUp=$true; Size=''; Modified=$null })
+        [void]$items.Add([pscustomobject]@{ Name='..'; Display='..'; FullName=$parent; IsDir=$true; IsUp=$true; Size=''; Modified=$null; Length=[long]0; Extension=''; TypeTag='[UP ]'; RelativePath=''; Location='' })
     }
     try {
-        $dirs = New-Object System.Collections.ArrayList
-        $files = New-Object System.Collections.ArrayList
         foreach ($entry in (Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) {
             if ($entry.PSIsContainer) {
-                [void]$dirs.Add([pscustomobject]@{ Name=$entry.Name; FullName=$entry.FullName; IsDir=$true; IsUp=$false; Size='<DIR>'; Modified=$entry.LastWriteTime })
+                [void]$items.Add([pscustomobject]@{ Name=$entry.Name; Display=$entry.Name; FullName=$entry.FullName; IsDir=$true; IsUp=$false; Size='<DIR>'; Modified=$entry.LastWriteTime; Length=[long]0; Extension=''; TypeTag='[DIR]'; RelativePath=$entry.Name; Location='' })
             } else {
-                [void]$files.Add([pscustomobject]@{ Name=$entry.Name; FullName=$entry.FullName; IsDir=$false; IsUp=$false; Size=(Format-Size $entry.Length); Modified=$entry.LastWriteTime; Length=$entry.Length })
+                $ext = [IO.Path]::GetExtension($entry.Name).TrimStart('.').ToLowerInvariant()
+                [void]$items.Add([pscustomobject]@{ Name=$entry.Name; Display=$entry.Name; FullName=$entry.FullName; IsDir=$false; IsUp=$false; Size=(Format-Size $entry.Length); Modified=$entry.LastWriteTime; Length=[long]$entry.Length; Extension=$ext; TypeTag=(Get-FileTypeTag $entry.Name $false); RelativePath=$entry.Name; Location='' })
             }
         }
-        foreach ($d in ($dirs | Sort-Object Name)) { [void]$items.Add($d) }
-        foreach ($f in ($files | Sort-Object Name)) { [void]$items.Add($f) }
     } catch {
         $script:statusMsg = "Error reading directory: $($_.Exception.Message)"
     }
@@ -354,7 +756,7 @@ $script:currentPath = (Get-Location).ProviderPath
 $script:items = @()
 $script:selected = 0
 $script:scroll = 0
-$script:statusMsg = 'Ready. Arrows/Mouse navigate, Enter=open folder / file menu, M=actions, Backspace=up, N=new, C=command, Esc=exit.'
+$script:statusMsg = 'Ready. Enter=open, M=actions, V=Sort & Filter, B=Breadcrumbs, /=Smart Search, Esc=exit.'
 $script:mode = 'browse' # browse | menu | input | confirm | info | dest
 $script:menuIndex = 0
 $script:menuButtons = @()
@@ -381,20 +783,529 @@ $script:destSelected = 0
 $script:destScroll = 0
 $script:destHoverIndex = -1
 $script:destLastInput = ''
+$script:sourceItems = @()
+$script:sortKey = 'name'
+$script:sortDir = 'asc'
+$script:filterKey = 'all'
+$script:customExtFilter = ''
+$script:filterExtList = @()
+$script:searchActive = $false
+$script:searchRoot = ''
+$script:searchQuery = ''
+$script:lastSearchQuery = ''
+$script:searchRawItems = @()
+$script:searchIndexCache = @{}
+$script:searchResultsTotal = 0
+$script:searchIndexTotal = 0
+$script:searchIndexMs = 0
+$script:searchQueryMs = 0
+$script:searchIndexNew = $false
+$script:searchIndexTruncated = $false
+$script:searchResultTruncated = $false
+$script:searchDirErrors = 0
+$script:crumbCrumbs = @()
+$script:crumbIndex = 0
+$script:crumbHoverIndex = -1
+$script:viewHoverIndex = -1
+$script:viewReturnMode = 'browse'
+$script:viewReturnStatus = ''
+$script:viewIndex = 0
+$script:menuReturnMode = 'browse'
+$script:confirmReturnMode = 'browse'
+$script:docExtensions = @('pdf','doc','docx','xls','xlsx','ppt','pptx','txt','rtf','odt','ods','odp','csv','md','epub','log')
+$script:imageExtensions = @('jpg','jpeg','png','gif','bmp','webp','svg','ico','tif','tiff','heic','raw')
+$script:videoExtensions = @('mp4','mkv','avi','mov','wmv','flv','webm','m4v','mpg','mpeg','3gp','ts')
+$script:audioExtensions = @('mp3','wav','flac','aac','ogg','m4a','wma','opus','mid','midi')
+$script:archiveExtensions = @('zip','rar','7z','tar','gz','bz2','xz','iso','cab','tgz','zst')
+$script:codeExtensions = @('ps1','psm1','bat','cmd','cs','js','ts','html','htm','css','json','xml','yml','yaml','py','java','c','cpp','h','hpp','go','rs','sh','sql','ini','cfg','conf','toml','vue','jsx','tsx')
+
+function Get-SortLabel([string]$key) {
+    switch ($key) {
+        'size' { return 'Size' }
+        'type' { return 'Type' }
+        'modified' { return 'Date modified' }
+        'relevance' { return 'Relevance' }
+        default { return 'Name' }
+    }
+}
+
+function Get-SortShortLabel([string]$key) {
+    switch ($key) {
+        'size' { return 'Size' }
+        'type' { return 'Type' }
+        'modified' { return 'Date' }
+        'relevance' { return 'Relevance' }
+        default { return 'Name' }
+    }
+}
+
+function Get-FilterLabel([string]$key) {
+    switch ($key) {
+        'files' { return 'Files only' }
+        'large' { return 'Large (>= 100 MB)' }
+        'small' { return 'Small (< 1 MB)' }
+        'documents' { return 'Documents' }
+        'images' { return 'Images' }
+        'video' { return 'Video' }
+        'audio' { return 'Audio' }
+        'archives' { return 'Archives' }
+        'code' { return 'Code / scripts' }
+        'today' { return 'Modified today' }
+        'week' { return 'Modified last 7 days' }
+        'month' { return 'Modified last 30 days' }
+        'extension' {
+            $shown = if ($script:customExtFilter) { $script:customExtFilter } else { 'none' }
+            return "Extension ($shown)"
+        }
+        default { return 'All items' }
+    }
+}
+
+function Get-FilterShortLabel([string]$key) {
+    switch ($key) {
+        'files' { return 'Files only' }
+        'large' { return 'Large 100MB+' }
+        'small' { return 'Small <1MB' }
+        'documents' { return 'Docs' }
+        'images' { return 'Images' }
+        'video' { return 'Video' }
+        'audio' { return 'Audio' }
+        'archives' { return 'Archives' }
+        'code' { return 'Code' }
+        'today' { return 'Today' }
+        'week' { return '7 days' }
+        'month' { return '30 days' }
+        'extension' {
+            if ($script:customExtFilter) { return "Ext $($script:customExtFilter)" }
+            return 'Extension'
+        }
+        default { return 'All' }
+    }
+}
+
+function Get-FilterCycleKeys {
+    $keys = @('all','files','large','small','documents','images','video','audio','archives','code','today','week','month')
+    if ($script:filterKey -eq 'extension' -or $script:filterExtList.Count -gt 0) { $keys += 'extension' }
+    return ,$keys
+}
+
+function Test-ItemMatchesFilter($item) {
+    if ($script:filterKey -eq 'all') { return $true }
+    if ($item.IsUp) { return $true }
+    if ($script:searchActive -and $item.IsDir) { return $false }
+    if ($script:filterKey -eq 'files') { return (-not $item.IsDir) }
+    if ($item.IsDir) { return $true }
+    switch ($script:filterKey) {
+        'large' { return ([long]$item.Length -ge 104857600) }
+        'small' { return ([long]$item.Length -lt 1048576) }
+        'documents' { return ($script:docExtensions -contains $item.Extension) }
+        'images' { return ($script:imageExtensions -contains $item.Extension) }
+        'video' { return ($script:videoExtensions -contains $item.Extension) }
+        'audio' { return ($script:audioExtensions -contains $item.Extension) }
+        'archives' { return ($script:archiveExtensions -contains $item.Extension) }
+        'code' { return ($script:codeExtensions -contains $item.Extension) }
+        'today' {
+            if (-not $item.Modified) { return $false }
+            return ($item.Modified.Date -eq (Get-Date).Date)
+        }
+        'week' {
+            if (-not $item.Modified) { return $false }
+            return ($item.Modified -ge (Get-Date).AddDays(-7))
+        }
+        'month' {
+            if (-not $item.Modified) { return $false }
+            return ($item.Modified -ge (Get-Date).AddDays(-30))
+        }
+        'extension' {
+            $nameLower = ([string]$item.Name).ToLowerInvariant()
+            foreach ($ext in $script:filterExtList) {
+                if ($item.Extension -eq $ext -or $nameLower.EndsWith('.' + $ext)) { return $true }
+            }
+            return $false
+        }
+    }
+    return $true
+}
+
+function Sort-ItemGroup($list, [string]$key, [bool]$descending) {
+    if ($list.Count -le 1) { return @($list) }
+    if ($key -eq 'name') {
+        $nameExpr = { if ($_.Display) { $_.Display } else { $_.Name } }
+        if ($descending) { return @($list | Sort-Object -Property @{ Expression = $nameExpr; Descending = $true }) }
+        return @($list | Sort-Object -Property @{ Expression = $nameExpr; Ascending = $true })
+    }
+    if ($key -eq 'modified') {
+        if ($descending) {
+            return @($list | Sort-Object -Property @{ Expression = { if ($_.Modified) { $_.Modified } else { [DateTime]::MinValue } }; Descending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+        }
+        return @($list | Sort-Object -Property @{ Expression = { if ($_.Modified) { $_.Modified } else { [DateTime]::MinValue } }; Ascending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+    }
+    if ($key -eq 'size') {
+        if ($descending) {
+            return @($list | Sort-Object -Property @{ Expression = { [long]$_.Length }; Descending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+        }
+        return @($list | Sort-Object -Property @{ Expression = { [long]$_.Length }; Ascending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+    }
+    if ($key -eq 'type') {
+        if ($descending) {
+            return @($list | Sort-Object -Property @{ Expression = { $_.Extension }; Descending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+        }
+        return @($list | Sort-Object -Property @{ Expression = { $_.Extension }; Ascending = $true }, @{ Expression = { $_.Name }; Ascending = $true })
+    }
+    return @($list | Sort-Object Name)
+}
+
+function Rebuild-DisplayedItems {
+    $keepFullName = $null
+    if ($script:selected -ge 0 -and $script:selected -lt $script:items.Count) {
+        $keepFullName = $script:items[$script:selected].FullName
+    }
+    $base = if ($script:searchActive) { $script:searchRawItems } else { $script:sourceItems }
+    $result = New-Object System.Collections.ArrayList
+    $desc = ($script:sortDir -eq 'desc')
+    if ($script:searchActive -and $script:sortKey -eq 'relevance') {
+        foreach ($it in $base) {
+            if (-not (Test-ItemMatchesFilter $it)) { continue }
+            [void]$result.Add($it)
+        }
+        $script:items = $result.ToArray()
+        if ($desc -and $script:items.Count -gt 1) { [Array]::Reverse($script:items) }
+    } else {
+        $upItems = New-Object System.Collections.ArrayList
+        $dirItems = New-Object System.Collections.ArrayList
+        $fileItems = New-Object System.Collections.ArrayList
+        foreach ($it in $base) {
+            if (-not (Test-ItemMatchesFilter $it)) { continue }
+            if ($it.IsUp) { [void]$upItems.Add($it) }
+            elseif ($it.IsDir) { [void]$dirItems.Add($it) }
+            else { [void]$fileItems.Add($it) }
+        }
+        $dirKey = if ($script:sortKey -eq 'modified') { 'modified' } else { 'name' }
+        $sortedDirs = Sort-ItemGroup $dirItems $dirKey $desc
+        $sortedFiles = Sort-ItemGroup $fileItems $script:sortKey $desc
+        foreach ($it in $upItems) { [void]$result.Add($it) }
+        foreach ($it in $sortedDirs) { if ($it) { [void]$result.Add($it) } }
+        foreach ($it in $sortedFiles) { if ($it) { [void]$result.Add($it) } }
+        $script:items = $result.ToArray()
+    }
+    $newSelected = -1
+    if ($keepFullName) {
+        for ($i = 0; $i -lt $script:items.Count; $i++) {
+            if ($script:items[$i].FullName -ieq $keepFullName) { $newSelected = $i; break }
+        }
+    }
+    if ($newSelected -ge 0) { $script:selected = $newSelected }
+    elseif ($script:selected -ge $script:items.Count) { $script:selected = [Math]::Max(0, $script:items.Count - 1) }
+    if ($script:selected -lt 0) { $script:selected = 0 }
+    if ($script:scroll -lt 0) { $script:scroll = 0 }
+    $script:hoverIndex = -1
+}
 
 function Refresh-Items {
-    $script:items = Get-DirectoryItems $script:currentPath
-    if ($script:selected -ge $script:items.Count) { $script:selected = [Math]::Max(0, $script:items.Count - 1) }
-    if ($script:selected -lt 0) { $script:selected = 0 }
+    if ($script:searchActive -and $script:searchQuery) {
+        [void](Invoke-SmartSearch $script:searchQuery $true $true)
+        $script:hoverIndex = -1
+        $script:hoverMenuIndex = -1
+        return
+    }
+    $script:sourceItems = Get-DirectoryItems $script:currentPath
+    $script:searchActive = $false
+    Rebuild-DisplayedItems
     $script:hoverIndex = -1
     $script:hoverMenuIndex = -1
 }
 
+function Navigate-ToPath([string]$path, [string]$status = 'Opened folder.') {
+    try {
+        $resolved = (Resolve-Path -LiteralPath $path -ErrorAction Stop).ProviderPath
+        if (-not [IO.Directory]::Exists($resolved)) { throw 'Not a folder.' }
+        $script:currentPath = $resolved
+        $script:selected = 0
+        $script:scroll = 0
+        $script:mode = 'browse'
+        $script:searchActive = $false
+        $script:searchQuery = ''
+        if ($script:sortKey -eq 'relevance') { $script:sortKey = 'name' }
+        $script:searchRoot = ''
+        $script:searchRawItems = @()
+        $script:crumbHoverIndex = -1
+        Refresh-Items
+        $script:statusMsg = $status
+        return $true
+    } catch {
+        $script:statusMsg = "Cannot open folder: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Clear-SearchIndexCache {
+    $script:searchIndexCache = @{}
+}
+
+function Get-BreadcrumbItems([string]$path) {
+    $list = New-Object System.Collections.ArrayList
+    if (-not $path) { return ,$list.ToArray() }
+    try {
+        $full = [IO.Path]::GetFullPath($path)
+        $root = [IO.Path]::GetPathRoot($full)
+        if (-not $root) {
+            [void]$list.Add([pscustomobject]@{ Label=$full; FullName=$full })
+            return ,$list.ToArray()
+        }
+        $rootLabel = $root.TrimEnd('\','/')
+        if (-not $rootLabel) { $rootLabel = $root }
+        [void]$list.Add([pscustomobject]@{ Label=$rootLabel; FullName=$root })
+        if ($full.Length -gt $root.Length) {
+            $rest = $full.Substring($root.Length)
+            $current = $root
+            foreach ($part in ($rest -split '[\\/]+')) {
+                if (-not $part) { continue }
+                $current = [IO.Path]::Combine($current, $part)
+                [void]$list.Add([pscustomobject]@{ Label=$part; FullName=$current })
+            }
+        }
+    } catch {
+        [void]$list.Add([pscustomobject]@{ Label=$path; FullName=$path })
+    }
+    return ,$list.ToArray()
+}
+
+function Get-BreadcrumbIndexForPath([object[]]$crumbs, [string]$path) {
+    if (-not $crumbs -or $crumbs.Count -eq 0) { return 0 }
+    $want = ([string]$path).TrimEnd('\','/')
+    for ($i = $crumbs.Count - 1; $i -ge 0; $i--) {
+        $have = ([string]$crumbs[$i].FullName).TrimEnd('\','/')
+        if ($have -ieq $want) { return $i }
+    }
+    return ($crumbs.Count - 1)
+}
+
+function Enter-CrumbMode {
+    $script:crumbCrumbs = Get-BreadcrumbItems $script:currentPath
+    $script:crumbIndex = Get-BreadcrumbIndexForPath $script:crumbCrumbs $script:currentPath
+    $script:crumbHoverIndex = -1
+    $script:mode = 'crumb'
+    $script:hoverIndex = -1
+    $script:hoverMenuIndex = -1
+    $script:statusMsg = 'Breadcrumb: Left/Right select a segment, Enter opens it, Esc returns.'
+}
+
+function Exit-Search([string]$status = 'Search cleared.') {
+    $script:searchActive = $false
+    $script:searchQuery = ''
+    if ($script:sortKey -eq 'relevance') { $script:sortKey = 'name' }
+    $script:searchRoot = ''
+    $script:searchRawItems = @()
+    $script:searchResultsTotal = 0
+    $script:selected = 0
+    $script:scroll = 0
+    $script:sourceItems = Get-DirectoryItems $script:currentPath
+    Rebuild-DisplayedItems
+    $script:statusMsg = $status
+}
+
+function Get-SmartSearchIndex([string]$root, [bool]$force) {
+    $key = $root.ToLowerInvariant()
+    $staleKeys = @()
+    foreach ($cacheKey in @($script:searchIndexCache.Keys)) {
+        $entry = $script:searchIndexCache[$cacheKey]
+        if ((([DateTime]::UtcNow) - [DateTime]$entry['BuiltAt']).TotalSeconds -ge 300) { $staleKeys += $cacheKey }
+    }
+    foreach ($staleKey in $staleKeys) { [void]$script:searchIndexCache.Remove($staleKey) }
+    if (-not $force -and $script:searchIndexCache.ContainsKey($key)) {
+        return @{ Index = $script:searchIndexCache[$key]['Index']; IsNew = $false }
+    }
+    $idx = [FS.SmartSearch]::BuildIndex($root, 250000)
+    $script:searchIndexCache[$key] = @{ Index = $idx; BuiltAt = [DateTime]::UtcNow }
+    return @{ Index = $idx; IsNew = $true }
+}
+
+function Invoke-SmartSearch([string]$query, [bool]$forceReindex = $false, [bool]$preserveStatus = $false) {
+    $q = ([string]$query).Trim()
+    if (-not $q) {
+        if ($script:searchActive) { Exit-Search 'Search cleared.' }
+        else { $script:statusMsg = 'Search cancelled.' }
+        return $false
+    }
+    $root = $script:currentPath
+    $wasSearchActive = $script:searchActive
+    try {
+        $cacheInfo = Get-SmartSearchIndex $root $forceReindex
+        $idx = $cacheInfo['Index']
+        $res = [FS.SmartSearch]::Query($idx, $q, 5000)
+    } catch {
+        $script:statusMsg = "Search failed: $($_.Exception.Message)"
+        return $false
+    }
+    $mapped = New-Object System.Collections.ArrayList
+    foreach ($e in $res.Entries) {
+        if ($e.IsDirectory) {
+            $sizeStr = '<DIR>'
+            $lengthVal = [long]0
+            $extVal = ''
+        } else {
+            $sizeStr = Format-Size ([long]$e.Length)
+            $lengthVal = [long]$e.Length
+            $extVal = [string]$e.Extension
+        }
+        $rel = [string]$e.RelativePath
+        [void]$mapped.Add([pscustomobject]@{
+            Name = [string]$e.Name
+            Display = $(if ($rel) { $rel } else { [string]$e.Name })
+            FullName = [string]$e.FullName
+            IsDir = [bool]$e.IsDirectory
+            IsUp = $false
+            Size = $sizeStr
+            Modified = $e.Modified
+            Length = $lengthVal
+            Extension = $extVal
+            TypeTag = (Get-FileTypeTag ([string]$e.Name) ([bool]$e.IsDirectory))
+            RelativePath = $rel
+            Location = ''
+        })
+    }
+    $script:searchActive = $true
+    $script:searchRoot = $root
+    $script:searchQuery = $q
+    $script:lastSearchQuery = $q
+    $script:searchRawItems = $mapped.ToArray()
+    $script:searchResultsTotal = [int]$res.TotalMatches
+    $script:searchIndexTotal = $idx.Entries.Length
+    $script:searchIndexMs = [long]$idx.BuildMilliseconds
+    $script:searchQueryMs = [long]$res.QueryMilliseconds
+    $script:searchIndexNew = [bool]$cacheInfo['IsNew']
+    $script:searchIndexTruncated = [bool]$idx.Truncated
+    $script:searchResultTruncated = [bool]$res.ResultTruncated
+    $script:searchDirErrors = [int]$idx.DirectoryErrors
+    if (-not $wasSearchActive -and $script:sortKey -eq 'name' -and $script:sortDir -eq 'asc') { $script:sortKey = 'relevance' }
+    $script:selected = 0
+    $script:scroll = 0
+    Rebuild-DisplayedItems
+    $idxLabel = if ($script:searchIndexNew) { 'new' } else { 'cached' }
+    $msg = "Search '$q': $($res.TotalMatches) match(es) in $($res.QueryMilliseconds) ms (index: $($script:searchIndexTotal) items, $($script:searchIndexMs) ms, $idxLabel)"
+    if ($script:searchResultTruncated) { $msg += ' | showing first 5000 matches' }
+    if ($script:searchIndexTruncated) { $msg += ' | index capped at 250000 items' }
+    if ($script:searchDirErrors -gt 0) { $msg += " | skipped $($script:searchDirErrors) unreadable folder(s)" }
+    if ($script:filterKey -ne 'all') { $shortFilter = Get-FilterShortLabel $script:filterKey; $msg += " | filter '$shortFilter' applied" }
+    if (-not $preserveStatus) { $script:statusMsg = $msg }
+    return $true
+}
+
+function Start-SmartSearch([string]$defaultQuery = '') {
+    Begin-Input 'Smart Search in this folder (terms, ext:pdf, type:image, size:>10mb, date:today, -exclude)' $defaultQuery {
+        param($text)
+        $q = ([string]$text).Trim()
+        if (-not $q) {
+            if ($script:searchActive) { Exit-Search 'Search cleared.' }
+            else { $script:mode = 'browse'; $script:statusMsg = 'Search cancelled.' }
+            return
+        }
+        $script:mode = 'browse'
+        [void](Invoke-SmartSearch $q $false)
+    } 'browse' 'Search cancelled.'
+}
+
+function Get-ViewOptions {
+    $dirLabel = if ($script:sortDir -eq 'desc') { 'Descending' } else { 'Ascending' }
+    $extLabel = if ($script:customExtFilter) { $script:customExtFilter } else { 'not set' }
+    return @(
+        [pscustomobject]@{ Kind='sort'; Label=("Sort by: " + (Get-SortLabel $script:sortKey)) }
+        [pscustomobject]@{ Kind='direction'; Label=("Direction: " + $dirLabel) }
+        [pscustomobject]@{ Kind='filter'; Label=("Filter: " + (Get-FilterLabel $script:filterKey)) }
+        [pscustomobject]@{ Kind='extension'; Label=("Custom extension filter: " + $extLabel) }
+        [pscustomobject]@{ Kind='reset'; Label='Reset sort & filter' }
+        [pscustomobject]@{ Kind='close'; Label='Close' }
+    )
+}
+
+function Start-ViewOptions([int]$initialIndex = 0) {
+    $script:mode = 'view'
+    $script:viewIndex = [Math]::Max(0, [Math]::Min(5, $initialIndex))
+    $script:viewHoverIndex = -1
+    $script:hoverIndex = -1
+    $script:hoverMenuIndex = -1
+    $script:statusMsg = 'Sort & Filter: Up/Down select, Enter/Left/Right change, Esc closes.'
+}
+
+function Invoke-ViewOption([string]$kind, [int]$step = 1, [bool]$activate = $true) {
+    switch ($kind) {
+        'sort' {
+            $keys = if ($script:searchActive) { @('relevance','name','size','type','modified') } else { @('name','size','type','modified') }
+            $i = [Array]::IndexOf($keys, $script:sortKey)
+            if ($i -lt 0) { $i = 0 }
+            $i = (($i + $step) % $keys.Count + $keys.Count) % $keys.Count
+            $script:sortKey = $keys[$i]
+            Rebuild-DisplayedItems
+            $script:statusMsg = "Sorted by $(Get-SortLabel $script:sortKey) ($($script:sortDir))."
+        }
+        'direction' {
+            if ($activate) { if ($script:sortDir -eq 'asc') { $script:sortDir = 'desc' } else { $script:sortDir = 'asc' } }
+            elseif ($step -lt 0) { $script:sortDir = 'asc' }
+            elseif ($step -gt 0) { $script:sortDir = 'desc' }
+            Rebuild-DisplayedItems
+            $script:statusMsg = "Sort direction: $($script:sortDir)."
+        }
+        'filter' {
+            $keys = Get-FilterCycleKeys
+            $i = [Array]::IndexOf($keys, $script:filterKey)
+            if ($i -lt 0) { $i = 0 }
+            $i = (($i + $step) % $keys.Count + $keys.Count) % $keys.Count
+            $script:filterKey = $keys[$i]
+            $script:selected = 0
+            $script:scroll = 0
+            Rebuild-DisplayedItems
+            $script:statusMsg = "Filter: $(Get-FilterLabel $script:filterKey)."
+        }
+        'extension' {
+            if (-not $activate) { $script:statusMsg = 'Press Enter to set a custom extension filter.'; return }
+            Begin-Input 'Extensions to show (comma/space separated, e.g. pdf, docx, txt): ' $script:customExtFilter {
+                param($text)
+                $parsed = New-Object System.Collections.ArrayList
+                foreach ($rawPart in (([string]$text) -split '[,;\s]+')) {
+                    $ext = ([string]$rawPart).Trim().TrimStart('.','*').ToLowerInvariant()
+                    if ($ext -and -not $parsed.Contains($ext)) { [void]$parsed.Add($ext) }
+                }
+                $script:mode = 'view'
+                if ($parsed.Count -eq 0) {
+                    $script:statusMsg = 'Extension filter unchanged.'
+                    return
+                }
+                $script:filterExtList = $parsed.ToArray()
+                $script:customExtFilter = ($parsed -join ', ')
+                $script:filterKey = 'extension'
+                $script:selected = 0
+                $script:scroll = 0
+                Rebuild-DisplayedItems
+                $script:statusMsg = "Filter: extensions $($script:customExtFilter)."
+            } 'view' 'Extension filter unchanged.'
+        }
+        'reset' {
+            if (-not $activate) { return }
+            $script:sortKey = if ($script:searchActive) { 'relevance' } else { 'name' }
+            $script:sortDir = 'asc'
+            $script:filterKey = 'all'
+            $script:customExtFilter = ''
+            $script:filterExtList = @()
+            $script:selected = 0
+            $script:scroll = 0
+            Rebuild-DisplayedItems
+            $script:statusMsg = 'Sort and filter reset to defaults.'
+        }
+        'close' {
+            if (-not $activate) { return }
+            $script:mode = 'browse'
+            $script:viewHoverIndex = -1
+            $script:statusMsg = 'Closed sort & filter.'
+        }
+    }
+}
+
 function Clamp-Scroll([int]$listHeight) {
+    $rows = [Math]::Max(1, $listHeight - 1)
     if ($script:selected -lt $script:scroll) { $script:scroll = $script:selected }
-    if ($script:selected -ge ($script:scroll + $listHeight)) { $script:scroll = $script:selected - $listHeight + 1 }
+    if ($script:selected -ge ($script:scroll + $rows)) { $script:scroll = $script:selected - $rows + 1 }
     if ($script:scroll -lt 0) { $script:scroll = 0 }
-    $maxScroll = [Math]::Max(0, $script:items.Count - $listHeight)
+    $maxScroll = [Math]::Max(0, $script:items.Count - $rows)
     if ($script:scroll -gt $maxScroll) { $script:scroll = $maxScroll }
 }
 
@@ -402,12 +1313,7 @@ function Open-SelectedItem {
     if ($script:items.Count -eq 0) { return }
     $it = $script:items[$script:selected]
     if ($it.IsDir) {
-        try {
-            $script:currentPath = (Resolve-Path -LiteralPath $it.FullName).ProviderPath
-            $script:selected = 0; $script:scroll = 0
-            $script:statusMsg = 'Opened folder.'
-            Refresh-Items
-        } catch { $script:statusMsg = "Cannot open folder: $($_.Exception.Message)" }
+        [void](Navigate-ToPath $it.FullName 'Opened folder.')
     } else {
         try { Start-Process -FilePath $it.FullName; $script:statusMsg = "Launched: $($it.Name)" }
         catch { $script:statusMsg = "Cannot open file: $($_.Exception.Message)" }
@@ -628,10 +1534,11 @@ function Refresh-DestItems {
 }
 
 function Clamp-DestScroll([int]$listHeight) {
+    $rows = [Math]::Max(1, $listHeight - 1)
     if ($script:destSelected -lt $script:destScroll) { $script:destScroll = $script:destSelected }
-    if ($script:destSelected -ge ($script:destScroll + $listHeight)) { $script:destScroll = $script:destSelected - $listHeight + 1 }
+    if ($script:destSelected -ge ($script:destScroll + $rows)) { $script:destScroll = $script:destSelected - $rows + 1 }
     if ($script:destScroll -lt 0) { $script:destScroll = 0 }
-    $maxScroll = [Math]::Max(0, $script:destItems.Count - $listHeight)
+    $maxScroll = [Math]::Max(0, $script:destItems.Count - $rows)
     if ($script:destScroll -gt $maxScroll) { $script:destScroll = $maxScroll }
 }
 
@@ -887,28 +1794,89 @@ function Draw-UI {
     $attrStatus = 0x30  # black on cyan-ish
     $attrMenu   = 0x17  # white on blue
     $attrMenuSel= 0xE0
+    $attrCrumb  = 0x17
+    $script:uiHitRegions = @()
+
+    $isDest = ($script:mode -eq 'dest') -or (($script:mode -eq 'input') -and ($script:inputCancelMode -eq 'dest'))
 
     # Header
-    $isDest = ($script:mode -eq 'dest') -or (($script:mode -eq 'input') -and ($script:inputCancelMode -eq 'dest'))
     if ($isDest) {
         $verb = if ($script:destAction -eq 'move') { 'Move' } else { 'Copy' }
         $where = if ($script:destDrives) { 'Drives' } else { $script:destPath }
         $targetName = if ($script:destItem) { [string]$script:destItem.Name } else { '' }
         $hdr = " FileSail v$($script:appVersion)  |  ${verb}: '$targetName'  ->  $where"
-        $hint = " Arrows/Mouse: select  Enter: open / choose  U: use this folder  Backspace: up  T: type path  Esc: cancel "
-        if ($script:mode -eq 'input') { $hint = " Type a destination path  Enter: confirm  Esc: cancel  Ctrl+V: paste " }
+    } elseif ($script:searchActive) {
+        $hdr = " FileSail v$($script:appVersion)  |  Search '$($script:searchQuery)' in $($script:searchRoot)"
     } else {
         $hdr = " FileSail v$($script:appVersion)  |  $($script:currentPath)"
-        $hint = " Arrows/Mouse: navigate  Enter: open folder / file menu  M: actions  Backspace: up  N: new  C: cmd  Esc: exit "
     }
     $screen.Write(0, 0, $hdr, $attrHeader, $w)
-    if ($h -gt 1) { $screen.Write(0, 1, $hint, $attrBar, $w) }
+
+    # Clickable/keyboard breadcrumb row (row 1)
+    $screen.Write(0, 1, '', $attrBar, $w)
+    if ($isDest) {
+        $destCrumbText = if ($script:destDrives) { ' Destination: Drives' } else { " Destination: $($script:destPath)" }
+        $screen.Write(0, 1, $destCrumbText, $attrBar, $w)
+    } else {
+        $bread = Get-BreadcrumbItems $script:currentPath
+        $script:crumbCrumbs = $bread
+        $prefix = ' Path: '
+        $sep = ' > '
+        $ellipsis = '...'
+        $labels = @()
+        foreach ($b in $bread) {
+            $lb = [string]$b.Label
+            if ($lb.Length -gt 36) { $lb = $lb.Substring(0, 35) + '~' }
+            $labels += $lb
+        }
+        $startIdx = 0
+        while ($startIdx -lt ($bread.Count - 1)) {
+            $total = $prefix.Length
+            if ($startIdx -gt 0) { $total += $ellipsis.Length + $sep.Length }
+            for ($bi = $startIdx; $bi -lt $bread.Count; $bi++) {
+                $total += $labels[$bi].Length
+                if ($bi -lt ($bread.Count - 1)) { $total += $sep.Length }
+            }
+            if ($total -le $w) { break }
+            $startIdx++
+        }
+        $x = 0
+        if ($w -gt 0) { $screen.Write($x, 1, $prefix, $attrBar, $w); $x += $prefix.Length }
+        if ($startIdx -gt 0 -and $x -lt $w) {
+            $screen.Write($x, 1, ($ellipsis + $sep), $attrBar, [Math]::Max(0, $w - $x))
+            $x += $ellipsis.Length + $sep.Length
+        }
+        for ($bi = $startIdx; $bi -lt $bread.Count; $bi++) {
+            if ($x -ge $w) { break }
+            $label = $labels[$bi]
+            $a = $attrCrumb
+            if ($script:mode -eq 'crumb' -and $bi -eq $script:crumbIndex) { $a = $attrSel }
+            elseif ($script:crumbHoverIndex -eq $bi) { $a = $attrHover }
+            $remaining = [Math]::Max(0, $w - $x)
+            if ($remaining -le 0) { break }
+            $shownLen = [Math]::Min($label.Length, $remaining)
+            if ($label.Length -gt $shownLen) {
+                $shownLabel = $label.Substring(0, [Math]::Max(1, $shownLen - 1)) + '~'
+            } else {
+                $shownLabel = $label
+            }
+            $screen.Write($x, 1, $shownLabel, $a, [Math]::Max(1, $shownLen))
+            if ($shownLen -ge $label.Length) {
+                $script:uiHitRegions += [pscustomobject]@{ Kind='crumb'; Index=$bi; X1=$x; X2=($x+$label.Length); Y=1 }
+            }
+            $x += $label.Length
+            if ($bi -lt ($bread.Count - 1)) {
+                if (($x + $sep.Length) -le $w) { $screen.Write($x, 1, $sep, $attrBar, ($w - $x)); $x += $sep.Length }
+                else { break }
+            }
+        }
+    }
 
     # File list area
-    $listTop = 2
+    $listTop = 3
     $footerH = 2
     $menuPaneW = 0
-    if ($script:mode -in @('menu','confirm','input','info')) { $menuPaneW = [Math]::Min(44, [Math]::Max(28, [int]($w * 0.38))) }
+    if ($script:mode -in @('menu','confirm','input','info','view')) { $menuPaneW = [Math]::Min(44, [Math]::Max(28, [int]($w * 0.38))) }
     $listW = [Math]::Max(1, $w - $menuPaneW)
     $listH = [Math]::Max(1, $h - $listTop - $footerH)
     if ($isDest) {
@@ -925,12 +1893,29 @@ function Draw-UI {
         $listHover = $script:hoverIndex
     }
 
-    # Column header
-    $col = ' {0,-4} {1,-40} {2,12}' -f 'TYPE','NAME','SIZE'
+    # Column header with active sort indicator
+    $sortArrow = if ($script:sortDir -eq 'desc') { 'v' } else { '^' }
+    $typeW = 5; $dateW = 16; $sizeW = 12
+    $nameW = [Math]::Max(10, $listW - ($typeW + $dateW + $sizeW + 4))
+    $typeHdr = 'TYPE'; $nameHdr = 'NAME'; $dateHdr = 'MODIFIED'; $sizeHdr = 'SIZE'
+    if (-not $isDest -and $script:sortKey -ne 'relevance') {
+        if ($script:sortKey -eq 'type') { $typeHdr += $sortArrow }
+        if ($script:sortKey -eq 'name') { $nameHdr += ' ' + $sortArrow }
+        if ($script:sortKey -eq 'modified') { $dateHdr += ' ' + $sortArrow }
+        if ($script:sortKey -eq 'size') { $sizeHdr = $sortArrow + ' ' + $sizeHdr }
+    }
+    $typeHdr = $typeHdr.PadRight($typeW)
+    if ($typeHdr.Length -gt $typeW) { $typeHdr = $typeHdr.Substring(0, $typeW) }
+    if ($nameHdr.Length -gt $nameW) { $nameHdr = $nameHdr.Substring(0, [Math]::Max(1, $nameW - 1)) + '~' }
+    $nameHdr = $nameHdr.PadRight($nameW)
+    if ($dateHdr.Length -gt $dateW) { $dateHdr = $dateHdr.Substring(0, $dateW) }
+    $dateHdr = $dateHdr.PadRight($dateW)
+    $sizeHdr = $sizeHdr.PadLeft($sizeW)
+    $col = ' ' + $typeHdr + ' ' + $nameHdr + ' ' + $dateHdr + ' ' + $sizeHdr
     $screen.Write(0, $listTop, $col, $attrBar, $listW)
 
     $rowStart = $listTop + 1
-    $visible = $listH - 1
+    $visible = [Math]::Max(0, $listH - 1)
     for ($i=0; $i -lt $visible; $i++) {
         $idx = $listScroll + $i
         $y = $rowStart + $i
@@ -943,16 +1928,25 @@ function Draw-UI {
                     'parent' { $type = '[UP ]' }
                     'drives' { $type = '[DRV]' }
                     'drive' { $type = '[DRV]' }
-                    default { $type = if ($it.IsDir) { '[DIR]' } else { '     ' } }
+                    default { $type = if ($it.IsDir) { '[DIR]' } else { '[FIL]' } }
                 }
+                $name = [string]$it.Name
+                $dateStr = if ($it.Modified) { ([DateTime]$it.Modified).ToString('yyyy-MM-dd HH:mm') } else { '' }
             } else {
-                $type = if ($it.IsDir) { '[DIR]' } else { '     ' }
+                if ($it.TypeTag) { $type = [string]$it.TypeTag }
+                elseif ($it.IsDir) { $type = '[DIR]' }
+                else { $type = '[FIL]' }
+                $name = if ($it.Display) { [string]$it.Display } else { [string]$it.Name }
+                $dateStr = if ($it.Modified) { ([DateTime]$it.Modified).ToString('yyyy-MM-dd HH:mm') } else { '' }
             }
-            $name = [string]$it.Name
-            $maxName = [Math]::Max(10, $listW - 22)
-            if ($name.Length -gt $maxName) { $name = $name.Substring(0, [Math]::Max(1,$maxName-1)) + '~' }
+            if ($name.Length -gt $nameW) { $name = $name.Substring(0, [Math]::Max(1, $nameW - 1)) + '~' }
+            $name = $name.PadRight($nameW)
             $sizeStr = [string]$it.Size
-            $line = ' ' + $type.PadRight(5) + $name.PadRight($maxName) + ' ' + $sizeStr.PadLeft(12)
+            if ($dateStr.Length -gt $dateW) { $dateStr = $dateStr.Substring(0, $dateW) }
+            $dateStr = $dateStr.PadRight($dateW)
+            if ($sizeStr.Length -gt $sizeW) { $sizeStr = $sizeStr.Substring(0, $sizeW) }
+            $sizeStr = $sizeStr.PadLeft($sizeW)
+            $line = ' ' + $type.PadRight($typeW) + ' ' + $name + ' ' + $dateStr + ' ' + $sizeStr
             $a = $attrNormal
             if ($it.IsDir -or ($isDest -and $it.Kind -in @('use','type','drives'))) { $a = $attrDir }
             if ($idx -eq $listHover -and $idx -ne $listSelected) { $a = $attrHover }
@@ -962,9 +1956,24 @@ function Draw-UI {
             $screen.Write(0, $y, '', $attrNormal, $listW)
         }
     }
+    if ($listItems.Count -eq 0 -and $visible -gt 0) {
+        if ($isDest) {
+            $emptyMsg = ' No folders here.'
+        } elseif ($script:searchActive) {
+            if ($script:searchRawItems.Count -gt 0) {
+                $emptyMsg = ' No results match the current filter. Press V to adjust filters or Esc to clear search.'
+            } else {
+                $emptyMsg = ' No matches. Press / for a new search, Ctrl+F to edit, Esc to clear search.'
+            }
+        } elseif ($script:sourceItems.Count -eq 0) {
+            $emptyMsg = ' This folder is empty. Press N to create a file or folder.'
+        } else {
+            $emptyMsg = ' No items match the current filter. Press V to adjust or clear filters.'
+        }
+        $screen.Write(1, $rowStart, $emptyMsg, $attrNormal, [Math]::Max(0, $listW - 1))
+    }
 
-    # Right/bottom pane for menu/info/input/confirm
-    $script:uiHitRegions = @()
+    # Right/bottom pane for menu/info/input/confirm/view
     if ($menuPaneW -gt 0) {
         $px = $listW
         $innerW = [Math]::Max(1, $menuPaneW - 2)
@@ -976,6 +1985,7 @@ function Draw-UI {
         if ($script:mode -eq 'info') { $title = ' Properties / Info ' }
         elseif ($script:mode -eq 'confirm') { $title = ' Confirm ' }
         elseif ($script:mode -eq 'input') { $title = ' Input ' }
+        elseif ($script:mode -eq 'view') { $title = ' Sort & Filter ' }
         $title = $title.Substring(0, [Math]::Min($title.Length, [Math]::Max(0, $menuPaneW - 1)))
         $screen.Write($px, $listTop, ("|" + $title.PadRight([Math]::Max(0, $menuPaneW - 1))), $attrMenuSel, $menuPaneW)
         $py = $listTop + 2
@@ -1047,7 +2057,66 @@ function Draw-UI {
             $label = '[ Close ]'
             $screen.Write(($px+2), $py, $label, $attrMenuSel, $innerW)
             $script:uiHitRegions += [pscustomobject]@{ Kind='info'; Index=0; X1=($px+2); X2=($px+2+$label.Length); Y=$py }
+        } elseif ($script:mode -eq 'view') {
+            $viewOpts = @(Get-ViewOptions)
+            if ($script:viewIndex -ge $viewOpts.Count) { $script:viewIndex = $viewOpts.Count - 1 }
+            if ($script:viewIndex -lt 0) { $script:viewIndex = 0 }
+            $bottomPane = $h - $footerH - 1
+            $availRows = [Math]::Max(1, $bottomPane - $py)
+            $rowStep = if ($availRows -ge ($viewOpts.Count * 2)) { 2 } else { 1 }
+            $maxVisible = if ($rowStep -eq 2) { [Math]::Max(1, [int][Math]::Floor(($availRows + 1) / 2)) } else { $availRows }
+            $startView = 0
+            if ($script:viewIndex -ge $maxVisible) { $startView = $script:viewIndex - $maxVisible + 1 }
+            $endView = [Math]::Min($viewOpts.Count - 1, $startView + $maxVisible - 1)
+            for ($vi = $startView; $vi -le $endView; $vi++) {
+                if ($py -ge $bottomPane) { break }
+                $label = [string]$viewOpts[$vi].Label
+                $labelW = [Math]::Max(1, $innerW - 1)
+                if ($label.Length -gt $labelW) { $label = $label.Substring(0, [Math]::Max(1, $labelW - 1)) + '~' }
+                $a = if ($vi -eq $script:viewIndex -or $vi -eq $script:viewHoverIndex) { $attrMenuSel } else { $attrMenu }
+                $screen.Write(($px+2), $py, $label, $a, $innerW)
+                $script:uiHitRegions += [pscustomobject]@{ Kind='view'; Index=$vi; X1=($px+2); X2=($px+2+$label.Length); Y=$py }
+                $py += $rowStep
+            }
         }
+    }
+
+    # Context/shortcut bar and status line
+    $barY = $h - 2
+    $screen.Write(0, $barY, '', $attrBar, $w)
+    if ($isDest) {
+        if ($script:mode -eq 'input') { $hintText = ' Type a destination path  Enter: confirm  Esc: cancel  Ctrl+V: paste ' }
+        else { $hintText = ' Arrows/Mouse: select  Enter: open / choose  U: use this folder  Backspace: up  T: type path  Esc: cancel ' }
+        $screen.Write(0, $barY, $hintText, $attrBar, $w)
+    } elseif ($script:mode -eq 'crumb') {
+        $screen.Write(0, $barY, ' Breadcrumb: Left/Right select segment  Enter: open  Home/End  Esc/B: back ', $attrBar, $w)
+    } elseif ($script:mode -eq 'view') {
+        $screen.Write(0, $barY, ' Sort & Filter: Up/Down select  Enter/Left/Right change  Esc: close ', $attrBar, $w)
+    } elseif ($script:mode -eq 'menu') {
+        $screen.Write(0, $barY, ' Actions: Up/Down select  Enter: run  Esc: close ', $attrBar, $w)
+    } elseif ($script:mode -eq 'confirm') {
+        $screen.Write(0, $barY, ' Confirm: Left/Right select  Enter: OK  Y: yes  N/Esc: no ', $attrBar, $w)
+    } elseif ($script:mode -eq 'input') {
+        $screen.Write(0, $barY, ' Input: type text  Enter: confirm  Esc: cancel  Ctrl+V: paste  Left/Right/Home/End edit ', $attrBar, $w)
+    } elseif ($script:mode -eq 'info') {
+        $screen.Write(0, $barY, ' Properties / Info: Enter/Esc/Space: close ', $attrBar, $w)
+    } else {
+        $bx = 1
+        if ($script:sortKey -eq 'relevance') { $sortText = ' Sort: Relevance ' }
+        else { $sortText = " Sort: $(Get-SortShortLabel $script:sortKey) $sortArrow " }
+        $screen.Write($bx, $barY, $sortText, $attrHeader, [Math]::Max(0, $w - $bx))
+        $script:uiHitRegions += [pscustomobject]@{ Kind='viewopen'; Index=0; X1=$bx; X2=($bx+$sortText.Length); Y=$barY }
+        $bx += $sortText.Length + 1
+        $filterText = " Filter: $(Get-FilterShortLabel $script:filterKey) "
+        $screen.Write($bx, $barY, $filterText, $attrHeader, [Math]::Max(0, $w - $bx))
+        $script:uiHitRegions += [pscustomobject]@{ Kind='viewopen'; Index=1; X1=$bx; X2=($bx+$filterText.Length); Y=$barY }
+        $bx += $filterText.Length + 1
+        if ($script:searchActive) {
+            $hintText = "| /: New search  Ctrl+F: Edit  Ctrl+R: Rebuild index  B: Path  Esc: Clear search"
+        } else {
+            $hintText = "| V: Sort/Filter  B: Path  /: Search  M: Menu  Esc: Exit"
+        }
+        if ($bx -lt $w) { $screen.Write($bx, $barY, $hintText, $attrBar, [Math]::Max(0, $w - $bx)) }
     }
 
     # Status/footer
@@ -1059,7 +2128,8 @@ function Draw-UI {
         }
     } elseif ($script:items.Count -gt 0 -and $script:selected -ge 0 -and $script:selected -lt $script:items.Count) {
         $sel = $script:items[$script:selected]
-        $status = (' ' + $sel.Name + '  |  ' + $script:statusMsg)
+        $selName = if ($sel.Display) { [string]$sel.Display } else { [string]$sel.Name }
+        $status = (' ' + $selName + '  |  ' + $script:statusMsg)
     }
     $screen.Write(0, ($h-1), $status, $attrStatus, $w)
 }
@@ -1069,9 +2139,9 @@ $script:hoverMenuIndex = -1
 $script:uiHitRegions = @()
 
 function Get-ListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
-    $listTop = 2; $footerH = 2
+    $listTop = 3; $footerH = 2
     $menuPaneW = 0
-    if ($script:mode -in @('menu','confirm','input','info')) { $menuPaneW = [Math]::Min(44, [Math]::Max(28, [int]($w * 0.38))) }
+    if ($script:mode -in @('menu','confirm','input','info','view')) { $menuPaneW = [Math]::Min(44, [Math]::Max(28, [int]($w * 0.38))) }
     $listW = $w - $menuPaneW
     $listH = [Math]::Max(1, $h - $listTop - $footerH)
     $rowStart = $listTop + 1
@@ -1084,7 +2154,7 @@ function Get-ListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
 }
 
 function Get-DestListHit([int]$mx, [int]$my, [int]$w, [int]$h) {
-    $listTop = 2; $footerH = 2
+    $listTop = 3; $footerH = 2
     $listH = [Math]::Max(1, $h - $listTop - $footerH)
     $rowStart = $listTop + 1
     $visible = $listH - 1
@@ -1105,8 +2175,7 @@ function Handle-ActivateSelection {
 function Go-UpFolder {
     $target = Get-ParentPath $script:currentPath
     if ($target) {
-        try { $script:currentPath = (Resolve-Path -LiteralPath $target).ProviderPath; $script:selected=0; $script:scroll=0; Refresh-Items; $script:statusMsg='Up one folder.' }
-        catch { $script:statusMsg = "Cannot go up: $($_.Exception.Message)" }
+        if (-not (Navigate-ToPath $target 'Up one folder.')) { return }
     } else { $script:statusMsg = 'Already at root.' }
 }
 
@@ -1214,6 +2283,41 @@ try {
                     elseif ($vk -eq 13) { Invoke-MenuAction $script:menuButtons[$script:menuIndex] }
                     continue
                 }
+                if ($script:mode -eq 'view') {
+                    $viewOpts = @(Get-ViewOptions)
+                    if ($vk -eq 38) { if ($script:viewIndex -gt 0) { $script:viewIndex-- } }
+                    elseif ($vk -eq 40) { if ($script:viewIndex -lt ($viewOpts.Count - 1)) { $script:viewIndex++ } }
+                    elseif ($vk -eq 36) { $script:viewIndex = 0 }
+                    elseif ($vk -eq 35) { $script:viewIndex = [Math]::Max(0, $viewOpts.Count - 1) }
+                    elseif ($vk -eq 27) { $script:mode = 'browse'; $script:viewHoverIndex = -1; $script:statusMsg = 'Closed sort & filter.' }
+                    elseif ($vk -eq 13 -or $vk -eq 32) {
+                        if ($script:viewIndex -ge 0 -and $script:viewIndex -lt $viewOpts.Count) { Invoke-ViewOption $viewOpts[$script:viewIndex].Kind 1 $true }
+                    }
+                    elseif ($vk -eq 37) {
+                        if ($script:viewIndex -ge 0 -and $script:viewIndex -lt $viewOpts.Count) { Invoke-ViewOption $viewOpts[$script:viewIndex].Kind -1 $false }
+                    }
+                    elseif ($vk -eq 39) {
+                        if ($script:viewIndex -ge 0 -and $script:viewIndex -lt $viewOpts.Count) { Invoke-ViewOption $viewOpts[$script:viewIndex].Kind 1 $false }
+                    }
+                    continue
+                }
+                if ($script:mode -eq 'crumb') {
+                    $script:crumbCrumbs = Get-BreadcrumbItems $script:currentPath
+                    if ($script:crumbIndex -ge $script:crumbCrumbs.Count) { $script:crumbIndex = [Math]::Max(0, $script:crumbCrumbs.Count - 1) }
+                    if ($vk -eq 37) { if ($script:crumbIndex -gt 0) { $script:crumbIndex-- } }
+                    elseif ($vk -eq 39) { if ($script:crumbIndex -lt ($script:crumbCrumbs.Count - 1)) { $script:crumbIndex++ } }
+                    elseif ($vk -eq 36) { $script:crumbIndex = 0 }
+                    elseif ($vk -eq 35) { $script:crumbIndex = [Math]::Max(0, $script:crumbCrumbs.Count - 1) }
+                    elseif ($vk -eq 27 -or $ch -eq 'b' -or $ch -eq 'B') {
+                        $script:mode = 'browse'; $script:crumbHoverIndex = -1; $script:statusMsg = 'Breadcrumb closed.'
+                    }
+                    elseif (($vk -eq 13 -or $vk -eq 32) -and $script:crumbIndex -ge 0 -and $script:crumbIndex -lt $script:crumbCrumbs.Count) {
+                        $targetPath = [string]$script:crumbCrumbs[$script:crumbIndex].FullName
+                        [void](Navigate-ToPath $targetPath 'Opened folder.')
+                    }
+                    elseif ($vk -eq 8) { Go-UpFolder }
+                    continue
+                }
                 if ($script:mode -eq 'dest') {
                     if ($vk -eq 38) { if ($script:destSelected -gt 0) { $script:destSelected-- } }
                     elseif ($vk -eq 40) { if ($script:destSelected -lt ($script:destItems.Count-1)) { $script:destSelected++ } }
@@ -1232,17 +2336,33 @@ try {
                     elseif ($ch -eq 't' -or $ch -eq 'T') { Start-DestinationPathInput }
                     continue
                 }
-                # browse mode
-                if ($vk -eq 27) { $running = $false }
+                # browse / search results mode
+                if ($vk -eq 27) {
+                    if ($script:searchActive) { Exit-Search 'Search cleared.' } else { $running = $false }
+                }
+                elseif ($ctrl -and $vk -eq 70) { # Ctrl+F
+                    if ($script:searchActive) { Start-SmartSearch $script:lastSearchQuery } else { Start-SmartSearch '' }
+                }
+                elseif ($ctrl -and $vk -eq 82) { # Ctrl+R
+                    if ($script:searchActive) {
+                        $refreshQ = if ($script:searchQuery) { $script:searchQuery } else { $script:lastSearchQuery }
+                        [void](Invoke-SmartSearch $refreshQ $true)
+                    } else { Refresh-Items; $script:statusMsg = 'Folder refreshed.' }
+                }
                 elseif ($vk -eq 38) { if ($script:selected -gt 0) { $script:selected-- } }
                 elseif ($vk -eq 40) { if ($script:selected -lt ($script:items.Count-1)) { $script:selected++ } }
                 elseif ($vk -eq 13) { Handle-ActivateSelection }
-                elseif ($vk -eq 8) { Go-UpFolder }
+                elseif ($vk -eq 8) {
+                    if ($script:searchActive) { Exit-Search 'Search cleared.' } else { Go-UpFolder }
+                }
                 elseif ($ch -eq 'n' -or $ch -eq 'N') { Do-CreateNew }
                 elseif ($ch -eq 'm' -or $ch -eq 'M') {
                     if ($script:items.Count -gt 0 -and $script:selected -ge 0 -and $script:selected -lt $script:items.Count) { Show-ActionMenu $script:items[$script:selected] }
                 }
                 elseif ($ch -eq 'c' -or $ch -eq 'C') { Do-CustomCommand }
+                elseif ($ch -eq 'v' -or $ch -eq 'V') { Start-ViewOptions }
+                elseif ($ch -eq 'b' -or $ch -eq 'B') { Enter-CrumbMode }
+                elseif ($ch -eq '/' -or $ch -eq '?') { Start-SmartSearch '' }
                 elseif ($vk -eq 33) { $script:selected = [Math]::Max(0, $script:selected - 10) } # PgUp
                 elseif ($vk -eq 34) { $script:selected = [Math]::Min([Math]::Max(0,$script:items.Count-1), $script:selected + 10) } # PgDn
                 elseif ($vk -eq 36) { $script:selected = 0 } # Home
@@ -1260,15 +2380,23 @@ try {
                 if ($script:mode -eq 'browse') { $newHoverIndex = Get-ListHit $mx $my $lastW $lastH }
                 elseif ($script:mode -eq 'dest') { $newHoverDest = Get-DestListHit $mx $my $lastW $lastH }
                 $newHoverMenu = -1
-                if ($script:mode -eq 'menu') {
-                    foreach ($hr in $script:uiHitRegions) {
-                        if ($hr.Kind -eq 'menu' -and $my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) { $newHoverMenu = $hr.Index }
+                $newHoverCrumb = -1
+                $newHoverView = -1
+                foreach ($hr in $script:uiHitRegions) {
+                    if ($hr.Kind -eq 'crumb' -and ($script:mode -eq 'browse' -or $script:mode -eq 'crumb')) {
+                        if ($my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) { $newHoverCrumb = $hr.Index }
+                    } elseif ($hr.Kind -eq 'menu' -and $script:mode -eq 'menu') {
+                        if ($my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) { $newHoverMenu = $hr.Index }
+                    } elseif ($hr.Kind -eq 'view' -and $script:mode -eq 'view') {
+                        if ($my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) { $newHoverView = $hr.Index }
                     }
                 }
-                if ($newHoverIndex -ne $script:hoverIndex -or $newHoverMenu -ne $script:hoverMenuIndex -or $newHoverDest -ne $script:destHoverIndex) {
+                if ($newHoverIndex -ne $script:hoverIndex -or $newHoverMenu -ne $script:hoverMenuIndex -or $newHoverDest -ne $script:destHoverIndex -or $newHoverCrumb -ne $script:crumbHoverIndex -or $newHoverView -ne $script:viewHoverIndex) {
                     $script:hoverIndex = $newHoverIndex
                     $script:hoverMenuIndex = $newHoverMenu
                     $script:destHoverIndex = $newHoverDest
+                    $script:crumbHoverIndex = $newHoverCrumb
+                    $script:viewHoverIndex = $newHoverView
                     $dirty = $true
                 }
                 # Wheel
@@ -1284,6 +2412,10 @@ try {
                     } elseif ($script:mode -eq 'menu') {
                         if ($delta -gt 0) { $script:menuIndex = [Math]::Max(0, $script:menuIndex - 1) }
                         else { $script:menuIndex = [Math]::Min($script:menuButtons.Count-1, $script:menuIndex + 1) }
+                    } elseif ($script:mode -eq 'view') {
+                        $opts = @(Get-ViewOptions)
+                        if ($delta -gt 0) { $script:viewIndex = [Math]::Max(0, $script:viewIndex - 1) }
+                        else { $script:viewIndex = [Math]::Min([Math]::Max(0, $opts.Count - 1), $script:viewIndex + 1) }
                     }
                     $dirty = $true
                 }
@@ -1295,6 +2427,26 @@ try {
                     $handled = $false
                     foreach ($hr in $script:uiHitRegions) {
                         if ($my -eq $hr.Y -and $mx -ge $hr.X1 -and $mx -lt $hr.X2) {
+                            if ($hr.Kind -eq 'crumb' -and ($script:mode -eq 'browse' -or $script:mode -eq 'crumb')) {
+                                if ($hr.Index -ge 0 -and $hr.Index -lt $script:crumbCrumbs.Count) {
+                                    $crumbTarget = [string]$script:crumbCrumbs[$hr.Index].FullName
+                                    [void](Navigate-ToPath $crumbTarget 'Opened folder.')
+                                }
+                                $handled=$true; break
+                            }
+                            if ($hr.Kind -eq 'viewopen' -and $script:mode -eq 'browse') {
+                                $startViewIndex = if ($hr.Index -eq 1) { 2 } else { 0 }
+                                Start-ViewOptions $startViewIndex
+                                $handled=$true; break
+                            }
+                            if ($hr.Kind -eq 'view' -and $script:mode -eq 'view') {
+                                $opts = @(Get-ViewOptions)
+                                if ($hr.Index -ge 0 -and $hr.Index -lt $opts.Count) {
+                                    $script:viewIndex = $hr.Index
+                                    Invoke-ViewOption $opts[$hr.Index].Kind 1 $true
+                                }
+                                $handled=$true; break
+                            }
                             if ($hr.Kind -eq 'menu' -and $script:mode -eq 'menu') {
                                 if ($hr.Index -ge 0 -and $hr.Index -lt $script:menuButtons.Count) {
                                     $script:menuIndex = $hr.Index
