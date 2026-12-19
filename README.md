@@ -742,7 +742,7 @@ The installers are C# applications. The graphical installer uses Windows Forms; 
 
 FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINOR.PATCH`:
 
-- `FileSail/VERSION` is the source-of-truth version number for the current release. The latest published GitHub release is `1.1.5`; version `1.2.0` is on the repository's `main` branch and has not been published as a GitHub release.
+- `FileSail/VERSION` is the source-of-truth version number for the current release (`1.2.0`).
 - `CHANGELOG.md` records the changes for every release, including the original `1.0.0` release.
 - Release tags use `vMAJOR.MINOR.PATCH` (for example, `v1.2.0`). The original `1.0.0` release used the legacy tag `FileSail`.
 - The installers show their own version and the version downloaded from GitHub, and record both in the registry.

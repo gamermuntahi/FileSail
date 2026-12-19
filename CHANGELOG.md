@@ -6,8 +6,7 @@ FileSail uses [Semantic Versioning](https://semver.org/) in the form `MAJOR.MINO
 The current version is stored in `FileSail/VERSION` and is shown in the application,
 installers, and documentation. Release tags should use the form `vMAJOR.MINOR.PATCH`
 (for example, `v1.2.0`). The original `1.0.0` release was published under the legacy
-tag `FileSail`. Version 1.2.0 is on the `main` branch of the repository; the latest
-published GitHub release is 1.1.5 and no GitHub release has been published for 1.2.0.
+tag `FileSail`. Version 1.2.0 is the current published release.
 
 ## [1.2.0] - 2026-12-19
 
@@ -50,7 +49,7 @@ published GitHub release is 1.1.5 and no GitHub release has been published for 1
   session. Folder listings keep directories visible under every filter except
   `Files only`; search results hide directories whenever a non-`All items` filter is
   active.
-- FileSail 1.2.0 is on `main`; no GitHub release was created for this version.
+- Updated the application, installers, website, and documentation to 1.2.0.
 
 ### Fixed
 
@@ -170,7 +169,7 @@ published GitHub release is 1.1.5 and no GitHub release has been published for 1
   support.
 - FileSail logo, website, and documentation.
 
-[1.2.0]: https://github.com/gamermuntahi/FileSail/compare/v1.1.5...main
+[1.2.0]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.2.0
 [1.1.5]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.5
 [1.1.4]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.4
 [1.1.3]: https://github.com/gamermuntahi/FileSail/releases/tag/v1.1.3
