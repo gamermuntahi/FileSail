@@ -1,7 +1,60 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FileSail: open-source terminal file manager for Windows</title>
-<meta name="description" content="FileSail is a portable, interactive Windows file manager with keyboard and mouse navigation, clickable breadcrumbs, sorting and filtering, and fast Smart Search. MIT licensed.">
-<meta property="og:title" content="FileSail: Windows terminal file manager"><meta property="og:description" content="Browse with breadcrumbs, sort and filter, search with Smart Search, and copy, move and manage files from the Windows console."><meta property="og:type" content="website"><meta name="twitter:card" content="summary"><meta name="theme-color" content="#000000">
+<title>FileSail — Free Windows Terminal File Manager | Dev Muntahi</title>
+<meta name="description" content="Download FileSail, a free, open-source Windows terminal file manager by Dev Muntahi (Sm Abdullahil Muntahi). Browse files, use clickable breadcrumbs, sort and filter folders, and search fast with Smart Search.">
+<meta name="author" content="Sm Abdullahil Muntahi">
+<meta name="creator" content="Dev Muntahi (Sm Abdullahil Muntahi)">
+<meta name="application-name" content="FileSail">
+<meta name="keywords" content="FileSail, Windows file manager, terminal file manager, command line file manager, console file manager, Windows file explorer alternative, portable file manager, open source file manager, Smart Search, file search, file management tool, Dev Muntahi, Sm Abdullahil Muntahi">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta property="og:locale" content="en_US">
+<meta property="og:site_name" content="FileSail">
+<meta property="og:title" content="FileSail — Free, Open-Source Windows Terminal File Manager">
+<meta property="og:description" content="A portable Windows console file manager with keyboard and mouse navigation, clickable breadcrumbs, sorting, filtering and fast folder-scoped Smart Search. Created by Dev Muntahi (Sm Abdullahil Muntahi).">
+<meta property="og:type" content="website">
+<meta property="og:image" content="assets/logo-mark.png">
+<meta property="og:image:alt" content="FileSail application logo">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="FileSail — Windows Terminal File Manager">
+<meta name="twitter:description" content="Free, open-source Windows file management with Smart Search, sorting, filtering and clickable breadcrumbs. By Dev Muntahi.">
+<meta name="twitter:image" content="assets/logo-mark.png">
+<meta name="theme-color" content="#000000">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://github.com/gamermuntahi/FileSail#software",
+      "name": "FileSail",
+      "alternateName": "FileSail Windows Terminal File Manager",
+      "description": "A free, open-source, portable Windows terminal file manager with keyboard and mouse navigation, clickable breadcrumbs, file sorting and filtering, and folder-scoped Smart Search.",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "File Manager",
+      "operatingSystem": "Windows 10 (64-bit; verified on Windows 10 22H2)",
+      "softwareVersion": "1.2.0",
+      "isAccessibleForFree": true,
+      "license": "https://github.com/gamermuntahi/FileSail/blob/HEAD/LICENSE",
+      "codeRepository": "https://github.com/gamermuntahi/FileSail",
+      "downloadUrl": "https://github.com/gamermuntahi/FileSail/releases/download/v1.2.0/FileSailInstaller.exe",
+      "author": { "@id": "https://github.com/gamermuntahi#person" },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://github.com/gamermuntahi#person",
+      "name": "Sm Abdullahil Muntahi",
+      "alternateName": ["Dev Muntahi", "Muntahi"],
+      "url": "https://github.com/gamermuntahi",
+      "sameAs": ["https://github.com/gamermuntahi"]
+    }
+  ]
+}
+</script>
 <link rel="icon" href="assets/logo-mark.png"><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@800&family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0b1420;--card:#111e2e;--line:#24374d;--tx:#e8f0f8;--mu:#9db0c5;--ac:#61d6d6;--on:#06131c;color-scheme:dark}
@@ -65,7 +118,7 @@ section .grid:has(>div:nth-child(4):last-child){grid-template-columns:repeat(aut
 @media(min-width:960px){#features .grid>div:nth-child(1){grid-column:span 4}#features .grid>div:nth-child(2),#features .grid>div:nth-child(3),#features .grid>div:nth-child(4),#features .grid>div:nth-child(5){grid-column:span 2}}
 summary{list-style:none;display:flex;justify-content:space-between;gap:12px}summary::-webkit-details-marker{display:none}summary::after{content:"+";color:var(--ac);font-size:1.3rem;line-height:1}details[open]>summary::after{content:"−"}@media(max-width:699px){ol.flow{row-gap:30px}}@media(min-width:960px){#features .grid>div:last-child{grid-column:span 3}}
 </style></head><body>
-<header><nav class="w" aria-label="Main"><a class="brand" href="#top"><img src="assets/logo-mark.png" alt="">FileSail</a>
+<header><nav class="w" aria-label="Main"><a class="brand" href="#top"><img src="assets/logo-mark.png" alt="FileSail logo">FileSail</a>
 <button id="burger" aria-expanded="false" aria-controls="menu">Menu</button>
 <div id="menu"><a href="#top">Home</a><a href="#features">Features</a><a href="#search">Smart Search</a><a href="#preview">Preview</a><a href="#install">Installation</a><a href="#releases">Releases</a><a href="https://github.com/gamermuntahi/FileSail#readme">Documentation</a><a href="https://github.com/gamermuntahi/FileSail">GitHub</a><button id="theme">Light theme</button><a class="btn p" href="#install">Download</a></div></nav></header>
 <main class="w" id="top">
@@ -236,6 +289,7 @@ filesail.bat</pre><button class="copy">Copy</button></div>
 <p><strong>FileSail — Simple, Interactive, and Efficient Windows File Management.</strong></p></div></details><div id="newer"></div></section>
 <section><h2>Your data matters. Know what you’re doing.</h2><div class="grid">
 <div><h3>Delete is permanent</h3><p>There is no Recycle Bin or undo.</p></div><div><h3>Copies can overwrite</h3><p>Existing files may be replaced without asking; same-name folders merge. There is no progress bar, so wait for it to finish.</p></div><div><h3>Verify, then remove</h3><p>Check copies before deleting originals, and keep a separate backup. FileSail is not a backup tool.</p></div><div><h3>No password prompt</h3><p>Copy, move and rename proceed after you choose the destination or name, and delete asks for confirmation. There is no undo, so double-check before proceeding.</p></div></div></section>
+<section id="creator"><h2>Created by Dev Muntahi</h2><p>FileSail is created and maintained by <strong>Sm Abdullahil Muntahi</strong>, also known as <strong>Dev Muntahi</strong> — a software developer building practical tools and open-source projects.</p><p>Explore the source code, follow development, or contribute through the official GitHub repository.</p><div class="row"><a class="btn p" href="https://github.com/gamermuntahi/FileSail" target="_blank" rel="noopener noreferrer">FileSail on GitHub</a><a class="btn" href="https://github.com/gamermuntahi" target="_blank" rel="noopener noreferrer">Dev Muntahi on GitHub</a></div></section>
 <section><h2>Open source. Transparent by design.</h2><p>Read the code, check what it does, and report bugs or ideas through GitHub.</p><a class="btn p" href="https://github.com/gamermuntahi/FileSail">View source on GitHub</a></section>
 <section><h2>Questions</h2>
 <details open><summary>What can I do with FileSail as a file manager?</summary><p>Browse folders with clickable breadcrumbs, sort and filter items, search the current folder tree with Smart Search, open files, create, copy, move, rename and delete items, check their properties and open Command Prompt in the current folder, using the keyboard or mouse.</p></details>
@@ -249,7 +303,7 @@ filesail.bat</pre><button class="copy">Copy</button></div>
 <details><summary>Can it recover deleted data, or back up my files?</summary><p>No. It copies files you can already read; it is neither a recovery nor a backup application.</p></details>
 <details><summary>Does it support keyboard and mouse?</summary><p>Yes, both.</p></details>
 <details><summary>How do I report a bug or contribute?</summary><p>Use the <a href="https://github.com/gamermuntahi/FileSail">GitHub repository</a>.</p></details></section></main>
-<footer class="w"><section><div class="row"><img src="assets/logo-mark.png" alt="FileSail logo" width="32" height="32"><span>A terminal file manager for Windows.</span></div><div class="row"><a href="https://github.com/gamermuntahi/FileSail">GitHub</a><a href="https://github.com/gamermuntahi/FileSail#readme">Documentation</a><a href="https://github.com/gamermuntahi/FileSail/blob/HEAD/LICENSE">MIT License</a><a href="#top">Back to top</a></div><p>FileSail 1.2.0 · Copyright © 2026 ahrabd</p></section></footer>
+<footer class="w"><section><div class="row"><img src="assets/logo-mark.png" alt="FileSail logo" width="32" height="32"><span>A terminal file manager for Windows.</span></div><div class="row"><a href="https://github.com/gamermuntahi/FileSail">GitHub</a><a href="https://github.com/gamermuntahi/FileSail#readme">Documentation</a><a href="https://github.com/gamermuntahi/FileSail/blob/HEAD/LICENSE">MIT License</a><a href="#top">Back to top</a></div><p>FileSail 1.2.0 · Created by <a href="https://github.com/gamermuntahi">Dev Muntahi (Sm Abdullahil Muntahi)</a> · Copyright © 2026</p></section></footer>
 <script>
 const $=s=>document.querySelector(s),T={'Documents':{'Taxes':{},'resume.docx':'48 KB','budget.xlsx':'31 KB'},'Pictures':{'beach.jpg':'2.4 MB'},'notes.txt':'2 KB','setup.log':'14 KB'};
 let path=[],sel=0,pane='',msg='Ready';
